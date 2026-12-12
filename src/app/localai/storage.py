@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS chats (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     created_at REAL NOT NULL,
-    updated_at REAL NOT NULL
+    updated_at REAL NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'normal'
 );
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,7 +72,15 @@ class Store:
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.executescript(SCHEMA)
+        self._ensure_columns()
         self._db.commit()
+
+    def _ensure_columns(self):
+        """Add columns introduced after a user's DB was first created (CREATE TABLE IF
+        NOT EXISTS won't alter an existing table)."""
+        cols = {r["name"] for r in self._db.execute("PRAGMA table_info(chats)").fetchall()}
+        if "mode" not in cols:
+            self._db.execute("ALTER TABLE chats ADD COLUMN mode TEXT NOT NULL DEFAULT 'normal'")
 
     def _q(self, sql, args=()):
         with self._lock:
@@ -94,11 +103,18 @@ class Store:
     def create_chat(self, title: str = "New chat") -> dict:
         now = time.time()
         cid = uuid.uuid4().hex
-        self._q("INSERT INTO chats VALUES (?,?,?,?)", (cid, title, now, now))
-        return {"id": cid, "title": title, "created_at": now, "updated_at": now}
+        self._q("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?,?,?,?)",
+                (cid, title, now, now))
+        return {"id": cid, "title": title, "created_at": now, "updated_at": now, "mode": "normal"}
 
     def rename_chat(self, chat_id: str, title: str) -> None:
         self._q("UPDATE chats SET title=? WHERE id=?", (title.strip() or "Untitled", chat_id))
+
+    def set_chat_mode(self, chat_id: str, mode: str) -> None:
+        mode = (mode or "normal").lower()
+        if mode not in ("normal", "shannon", "rea"):
+            mode = "normal"
+        self._q("UPDATE chats SET mode=? WHERE id=?", (mode, chat_id))
 
     def delete_chat(self, chat_id: str) -> None:
         self._q("DELETE FROM chats WHERE id=?", (chat_id,))

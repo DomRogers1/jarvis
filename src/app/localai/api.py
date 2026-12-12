@@ -295,6 +295,11 @@ class Api:
     def get_messages(self, chat_id: str):
         return self._store.messages(chat_id)
 
+    def set_chat_mode(self, chat_id: str, mode: str):
+        """Remember a chat's last-used mode (normal / shannon / rea)."""
+        self._store.set_chat_mode(chat_id, mode)
+        return True
+
     # --- memory -----------------------------------------------------------
     def memory_list(self):
         return self._store.list_memory()
@@ -964,6 +969,7 @@ class Api:
         chat = self._store.get_chat(chat_id)
         if not chat:
             return {"ok": False, "error": "Chat not found"}
+        self._store.set_chat_mode(chat_id, mode)   # remember this chat's last-used mode
         self._store.add_message(chat_id, "user", text)
         if chat["title"] == "New chat":
             title = " ".join(text.split())[:60]

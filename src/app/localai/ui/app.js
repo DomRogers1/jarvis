@@ -104,15 +104,23 @@
     shannon: "Describe a scan of your OWN local test target — runs Shannon (pentester)",
     rea: "Ask REA to reverse-engineer or analyse something — runs the REA agent",
   };
-  function setChatMode(mode) {
+  // Reflect a mode in the UI only (no persistence) — used when opening a chat.
+  function applyMode(mode) {
     if (!MODE_PLACEHOLDER[mode]) mode = "normal";
     S.chatMode = mode;
-    try { localStorage.setItem("chatMode", mode); } catch {}
     document.querySelectorAll("#mode-switch .mode-opt").forEach(b =>
       b.classList.toggle("active", b.dataset.mode === mode));
     const inp = $("#input");
     if (inp) inp.placeholder = MODE_PLACEHOLDER[mode];
     updateRouteHint();
+  }
+
+  // User picked a mode: apply it, remember it on the open chat, and keep it as the
+  // default for new chats.
+  function chooseMode(mode) {
+    applyMode(mode);
+    try { localStorage.setItem("chatMode", S.chatMode); } catch {}
+    if (S.chatId) api.set_chat_mode(S.chatId, S.chatMode);
   }
 
   function updateRouteHint() {
@@ -206,6 +214,8 @@
   async function openChat(id) {
     S.chatId = id;
     S.messages = await api.get_messages(id);
+    const c = S.chats.find(x => x.id === id);
+    applyMode((c && c.mode) || "normal");   // restore this chat's last-used mode
     renderChatList();
     renderMessages();
     $("#input").focus();
@@ -214,6 +224,7 @@
   async function newChat() {
     S.chatId = null;
     S.messages = [];
+    applyMode(localStorage.getItem("chatMode") || "normal");   // new chats inherit the last-used mode
     renderChatList();
     renderMessages();
     $("#input").focus();
@@ -581,8 +592,8 @@
     $("#send-btn").addEventListener("click", () => send());
     $("#stop-btn").addEventListener("click", () => api.stop());
     document.querySelectorAll("#mode-switch .mode-opt").forEach(b =>
-      b.addEventListener("click", () => setChatMode(b.dataset.mode)));
-    setChatMode(localStorage.getItem("chatMode") || "normal");
+      b.addEventListener("click", () => chooseMode(b.dataset.mode)));
+    applyMode(localStorage.getItem("chatMode") || "normal");
     $("#input").addEventListener("keydown", e => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
       // Tab on an empty box = "keep going" — continue a build/agent task without retyping.

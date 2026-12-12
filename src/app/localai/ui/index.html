@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Jarvis</title>
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="stylesheet" href="vendor/hljs-dark.min.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <button id="new-chat" class="btn primary wide">
+      <svg viewBox="0 0 24 24" class="ico"><path d="M12 5v14M5 12h14"/></svg> New chat
+    </button>
+    <div class="search-wrap">
+      <svg viewBox="0 0 24 24" class="ico dim"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search" type="search" placeholder="Search chats" autocomplete="off">
+    </div>
+    <ul id="chat-list"></ul>
+  </aside>
+
+  <main id="main">
+    <header id="topbar">
+      <select id="model-picker" title="Model (Auto lets the router choose)"></select>
+      <span id="route-hint" class="muted"></span>
+      <span class="spacer"></span>
+      <span id="server-status" class="pill"></span>
+      <button id="unload-btn" class="btn ghost small" title="Unload model and free VRAM" hidden>Unload</button>
+      <button id="mic-btn" class="icon-btn" title="Voice input (off)">
+        <svg viewBox="0 0 24 24" class="ico"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      </button>
+      <button id="open-settings" class="icon-btn" title="Settings">
+        <svg viewBox="0 0 24 24" class="ico"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+    </header>
+
+    <section id="messages" aria-live="polite"></section>
+
+    <footer id="composer">
+      <div id="attach-preview" class="attach-preview" hidden></div>
+      <div class="composer-box">
+        <button id="agent-btn" class="icon-btn" title="PC Agent mode (off) — let Jarvis use tools on this PC" hidden>
+          <svg viewBox="0 0 24 24" class="ico"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-6 6a1.5 1.5 0 0 0 2 2l6-6a4 4 0 0 0 5.4-5.4l-2.3 2.3-2-2 2.3-2.3z"/></svg>
+        </button>
+        <button id="vision-btn" class="icon-btn" title="Screenshot → ask the vision model" hidden>
+          <svg viewBox="0 0 24 24" class="ico"><path d="M4 7h3l2-2h6l2 2h3v12H4z"/><circle cx="12" cy="13" r="3.2"/></svg>
+        </button>
+        <button id="attach-btn" class="icon-btn" title="Attach an image for the vision model">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M21 12.5 12 21a5 5 0 0 1-7-7l9-9a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>
+        </button>
+        <input id="attach-input" type="file" accept="image/*" hidden />
+        <textarea id="input" rows="1" placeholder="Send a message  (Enter to send · Shift+Enter new line · Tab to keep going)"></textarea>
+        <button id="send-btn" class="btn primary" title="Send">Send</button>
+        <button id="stop-btn" class="btn danger" title="Stop generating" hidden>Stop</button>
+      </div>
+    </footer>
+  </main>
+</div>
+
+<div id="settings-overlay" hidden>
+  <div class="settings-modal" role="dialog" aria-label="Settings">
+    <div id="settings-brand">
+      <span class="brand-name">Jarvis <span class="brand-by">by Dom Rogers</span></span>
+      <span class="brand-ver"></span>
+    </div>
+    <div class="settings-content">
+      <nav id="settings-tabs"></nav>
+      <div class="settings-main">
+        <div class="settings-head"><h2 id="settings-title"></h2>
+          <button id="close-settings" class="icon-btn" title="Close"><svg viewBox="0 0 24 24" class="ico"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        </div>
+        <div id="settings-body"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="agent-confirm-overlay" hidden>
+  <div class="confirm-modal" role="alertdialog" aria-label="Agent action confirmation">
+    <h3>🔧 The agent wants to do something</h3>
+    <div id="agent-confirm-text" class="confirm-text"></div>
+    <div class="confirm-actions">
+      <button id="agent-confirm-no" class="btn ghost">Decline</button>
+      <button id="agent-confirm-all" class="btn">Allow for this task</button>
+      <button id="agent-confirm-yes" class="btn primary">Allow once</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+
+<script src="vendor/marked.umd.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="vendor/highlight.min.js"></script>
+<script src="settings_registry.js"></script>
+<!-- Settings sections: add a new tab by adding one file that calls SettingsRegistry.register() -->
+<script src="sections/models.js"></script>
+<script src="sections/generation.js"></script>
+<script src="sections/network.js"></script>
+<script src="sections/remote.js"></script>
+<script src="sections/assistant.js"></script>
+<script src="sections/web.js"></script>
+<script src="sections/memory.js"></script>
+<script src="sections/clipboard.js"></script>
+<script src="sections/voice_in.js"></script>
+<script src="sections/voice_out.js"></script>
+<script src="sections/agent.js"></script>
+<script src="sections/watch.js"></script>
+<script src="sections/search.js"></script>
+<script src="sections/tray.js"></script>
+<script src="sections/notifications.js"></script>
+<script src="sections/apps.js"></script>
+<script src="sections/vision.js"></script>
+<script src="sections/selfupdate.js"></script>
+<script src="sections/about.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

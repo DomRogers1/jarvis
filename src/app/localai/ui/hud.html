@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Jarvis HUD</title>
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<style>
+  :root { --accent: #8b5cf6; --accent-2: #a78bfa; --bg: #14141a; --bg-2: #1c1c25;
+          --border: #2c2c38; --text: #e8e8ef; --text-2: #a0a0b0; --ok: #34d399; --danger: #f87171; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: "Segoe UI", system-ui, sans-serif;
+    background: transparent; color: var(--text); user-select: none; -webkit-user-select: none; cursor: default; }
+  #hud { height: 100%; background: var(--bg-2); border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.5); }
+  .hud-top { display: flex; align-items: center; gap: 6px; }
+  .brand { font-weight: 700; color: var(--accent-2); font-size: 13px; }
+  .model { font-size: 11px; color: var(--text-2); margin-left: auto; max-width: 150px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar-row { font-size: 10.5px; color: var(--text-2); }
+  .bar { height: 7px; background: #0e0e14; border-radius: 4px; overflow: hidden; margin-top: 2px; }
+  .bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); width: 0%; }
+  .toggles { display: flex; gap: 6px; margin-top: 4px; }
+  .tgl { flex: 1; font-size: 10.5px; text-align: center; padding: 5px 0; border-radius: 7px;
+    border: 1px solid var(--border); color: var(--text-2); cursor: pointer; background: var(--bg); }
+  .tgl.on { color: #fff; background: var(--accent); border-color: var(--accent); }
+  .open { font-size: 10.5px; color: var(--accent-2); cursor: pointer; text-align: center; margin-top: 2px; }
+  .agent-flag { font-size: 10px; color: var(--ok); }
+  .agent-flag.off { color: var(--text-2); }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div class="hud-top">
+    <span class="brand">Jarvis</span>
+    <span class="model" id="model">—</span>
+  </div>
+  <div class="bar-row">GPU <span id="gpu">—</span> · VRAM <span id="vram">—</span>
+    <div class="bar"><span id="vram-bar"></span></div>
+  </div>
+  <div class="toggles">
+    <div class="tgl" id="t-mic" data-k="mic">Mic</div>
+    <div class="tgl" id="t-voice" data-k="voice">Voice</div>
+    <div class="tgl" id="t-agent" data-k="agent">Agent</div>
+  </div>
+  <div class="open" id="open">Open chat ▸</div>
+</div>
+<script>
+  const $ = s => document.querySelector(s);
+  let api = null;
+
+  async function refresh() {
+    if (!api || document.hidden) return;   // don't poll backend stats while the HUD is hidden
+    try {
+      const s = await api.hud_stats();
+      $("#model").textContent = s.model || (s.server_state === "ready" ? "loaded" : "no model");
+      $("#gpu").textContent = (s.gpu_util != null) ? s.gpu_util + "%" : "—";
+      if (s.vram_used != null && s.vram_total) {
+        $("#vram").textContent = (s.vram_used / 1024).toFixed(1) + "/" + (s.vram_total / 1024).toFixed(1) + " GB";
+        $("#vram-bar").style.width = Math.min(100, Math.round(100 * s.vram_used / s.vram_total)) + "%";
+      } else { $("#vram").textContent = "—"; }
+      $("#t-mic").classList.toggle("on", !!s.voice_in_on);
+      $("#t-voice").classList.toggle("on", !!s.voice_out_on);
+      $("#t-agent").classList.toggle("on", !!s.agent_on);
+    } catch (e) {}
+  }
+
+  function wire() {
+    api = window.pywebview.api;
+    document.querySelectorAll(".tgl").forEach(t => t.addEventListener("click", async () => {
+      await api.toggle_quick(t.dataset.k); refresh();
+    }));
+    $("#open").addEventListener("click", () => api.show_main_window());
+    refresh();
+    setInterval(refresh, 2000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+  }
+  window.addEventListener("pywebviewready", wire);
+</script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+# ---------------------------------------------------------------------------
+# Jarvis .gitignore — WHITELIST style.
+# Everything is ignored by default; only source, scripts and docs are tracked.
+# This guarantees personal data (chats, settings, logs), the multi-GB models,
+# the virtualenv, build output and engine binaries are NEVER committed.
+# ---------------------------------------------------------------------------
+
+# Ignore everything at the repo root...
+/*
+
+# ...then re-include only what belongs in the repo:
+!/.gitignore
+!/LICENSE
+!/README.md
+!/requirements.txt
+!/docs/
+!/src/
+!/tools/
+
+# --- src/: app source + build scripts only (NOT the llama.cpp clone) ---
+/src/*
+!/src/app/
+!/src/build_app.ps1
+!/src/build_llama.ps1
+!/src/make_icon.py
+
+# --- tools/: helper scripts only (NOT npm-global / shannon / reports) ---
+/tools/*
+!/tools/*.py
+!/tools/*.ps1
+
+# --- Python / build cruft anywhere ---
+__pycache__/
+*.pyc
+*.pyo
+*.spec.bak
+build/
+dist/
+*.egg-info/
+
+# --- never, ever commit personal or heavy data (belt-and-braces) ---
+/data/
+/models/
+/voices/
+/engine/
+/.venv/
+/backups/
+/build-backups/
+*.zip
+*.gguf
+*.onnx
+settings.json
+chats.db

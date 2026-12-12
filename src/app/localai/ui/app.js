@@ -1,0 +1,642 @@
+/* Jarvis chat UI */
+(() => {
+  const $ = s => document.querySelector(s);
+  const { el } = UI;
+  let api = null;
+
+  const S = {
+    state: null,          // backend get_state()
+    chats: [],
+    chatId: null,
+    messages: [],
+    busy: false,
+    live: null,           // {content, reasoning, meta, el}
+    query: "",
+    deleteArmed: null,
+    settingsTab: null,
+    sectionState: {},
+    agentMode: false,
+  };
+
+  // ---------------- markdown ----------------
+  const esc = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  marked.use({
+    gfm: true,
+    breaks: false,
+    renderer: {
+      code({ text, lang }) {
+        const l = (lang || "").trim().split(/\s+/)[0].toLowerCase();
+        let body;
+        if (l && hljs.getLanguage(l)) {
+          try { body = hljs.highlight(text, { language: l, ignoreIllegals: true }).value; } catch { body = esc(text); }
+        } else body = esc(text);
+        return `<div class="codeblock"><div class="cb-head"><span>${esc(l || "text")}</span>` +
+               `<button class="copy-btn" type="button">Copy</button></div>` +
+               `<pre><code class="hljs">${body}</code></pre></div>`;
+      },
+    },
+  });
+  const renderMd = text => DOMPurify.sanitize(marked.parse(text || ""), {
+    FORBID_TAGS: ["style", "form", "input", "iframe", "img", "video", "audio", "source", "object", "embed"],
+    FORBID_ATTR: ["style"],
+  });
+
+  // ---------------- helpers ----------------
+  let toastTimer;
+  function toast(msg, isError = false) {
+    const t = $("#toast");
+    t.textContent = msg;
+    t.className = isError ? "error" : "";
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (t.hidden = true), isError ? 7000 : 2600);
+  }
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const ta = el("textarea", { style: "position:fixed;opacity:0" });
+      ta.value = text; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove();
+    }
+  }
+  const modelName = id => (S.state?.models.find(m => m.id === id) || {}).display_name || id;
+  const icon = d => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "ico"); s.innerHTML = d; return s; };
+  const ICON_EDIT = '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/>';
+  const ICON_DEL = '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>';
+
+  // ---------------- state & server ----------------
+  async function refreshState() {
+    S.state = await api.get_state();
+    document.title = "Jarvis " + (S.state.version || "");
+    renderPicker();
+    renderServer(S.state.server);
+    refreshAgentButton();
+    refreshVisionButton();
+  }
+
+  function renderPicker() {
+    const p = $("#model-picker");
+    const choice = S.state.settings.general.model_choice || "auto";
+    p.replaceChildren(
+      el("option", { value: "auto", text: "Auto (router picks the model)" }),
+      ...S.state.models.map(m => el("option", { value: m.id,
+        text: `${m.display_name}  ·  ${UI.fmtBytes(m.size_bytes)}${m.tok_s ? "  ·  " + m.tok_s + " tok/s" : ""}` })));
+    p.value = S.state.models.find(m => m.id === choice) ? choice : "auto";
+    updateRouteHint();
+  }
+
+  function renderServer(st, label) {
+    const pill = $("#server-status");
+    const name = label || (st.model_id ? modelName(st.model_id) : "");
+    pill.className = "pill " + st.state;
+    pill.replaceChildren(el("span", { class: "dot" }),
+      st.state === "ready" ? name + " · ready" :
+      st.state === "loading" ? "Loading " + name + "…" :
+      st.state === "error" ? "Load failed" : "No model loaded");
+    $("#unload-btn").hidden = st.state !== "ready";
+  }
+
+  let routeTimer;
+  function updateRouteHint() {
+    clearTimeout(routeTimer);
+    const hint = $("#route-hint");
+    if ($("#model-picker").value !== "auto") { hint.textContent = "Manual override"; return; }
+    routeTimer = setTimeout(async () => {
+      const text = $("#input").value;
+      if (!text.trim()) { hint.textContent = ""; return; }
+      const d = await api.route_preview(text);
+      hint.textContent = d ? `→ ${modelName(d.model_id)} (${d.category})` : "";
+      hint.title = d ? d.reason : "";
+    }, 250);
+  }
+
+  // ---------------- sidebar ----------------
+  async function loadChats() {
+    S.chats = await api.list_chats(S.query);
+    renderChatList();
+  }
+
+  function groupLabel(ts) {
+    const d = new Date(ts * 1000), now = new Date();
+    const day = 86400000, start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (d >= start) return "Today";
+    if (d >= start - day) return "Yesterday";
+    if (d >= start - 7 * day) return "Previous 7 days";
+    if (d >= start - 30 * day) return "Previous 30 days";
+    return "Older";
+  }
+
+  function renderChatList() {
+    const ul = $("#chat-list");
+    ul.replaceChildren();
+    if (!S.chats.length) {
+      ul.append(el("li", { class: "empty", text: S.query ? "No matching chats" : "No chats yet" }));
+      return;
+    }
+    let last = null;
+    for (const c of S.chats) {
+      const g = groupLabel(c.updated_at);
+      if (g !== last) { ul.append(el("li", { class: "group", text: g })); last = g; }
+      const li = el("li", { class: c.id === S.chatId ? "active" : "", title: c.title });
+      const title = el("span", { class: "title", text: c.title });
+      const renameBtn = el("button", { class: "icon-btn", title: "Rename" }, icon(ICON_EDIT));
+      const delBtn = el("button", { class: "icon-btn", title: "Delete" }, icon(ICON_DEL));
+      if (S.deleteArmed === c.id) {
+        delBtn.replaceChildren("Delete?");
+        delBtn.style.color = "var(--danger)";
+        delBtn.style.fontSize = "12px";
+      }
+      li.append(title, el("span", { class: "acts" }, renameBtn, delBtn));
+      li.addEventListener("click", () => openChat(c.id));
+      renameBtn.addEventListener("click", e => {
+        e.stopPropagation();
+        const inp = el("input", { type: "text", value: c.title });
+        title.replaceWith(inp);
+        inp.focus(); inp.select();
+        let done = false;
+        const finish = async save => {
+          if (done) return; done = true;
+          if (save && inp.value.trim()) await api.rename_chat(c.id, inp.value.trim());
+          loadChats();
+        };
+        inp.addEventListener("click", ev => ev.stopPropagation());
+        inp.addEventListener("keydown", ev => { if (ev.key === "Enter") finish(true); if (ev.key === "Escape") finish(false); });
+        inp.addEventListener("blur", () => finish(true));
+      });
+      delBtn.addEventListener("click", async e => {
+        e.stopPropagation();
+        if (S.deleteArmed !== c.id) {
+          S.deleteArmed = c.id; renderChatList();
+          setTimeout(() => { if (S.deleteArmed === c.id) { S.deleteArmed = null; renderChatList(); } }, 3000);
+          return;
+        }
+        S.deleteArmed = null;
+        await api.delete_chat(c.id);
+        if (S.chatId === c.id) { S.chatId = null; S.messages = []; renderMessages(); }
+        loadChats();
+      });
+      ul.append(li);
+    }
+  }
+
+  async function openChat(id) {
+    S.chatId = id;
+    S.messages = await api.get_messages(id);
+    renderChatList();
+    renderMessages();
+    $("#input").focus();
+  }
+
+  async function newChat() {
+    S.chatId = null;
+    S.messages = [];
+    renderChatList();
+    renderMessages();
+    $("#input").focus();
+  }
+
+  // ---------------- messages ----------------
+  function metaLine(meta, isLast) {
+    const parts = [];
+    if (meta.model_name) parts.push(el("span", { text: meta.model_name }));
+    if (meta.tok_s) parts.push(el("span", { text: `${meta.tok_s} tok/s · ${meta.tokens || "?"} tokens` }));
+    if (meta.routed) parts.push(el("span", { title: meta.route_reason || "", text: "auto-routed: " + (meta.route_category || "") }));
+    if (meta.stopped) parts.push(el("span", { text: "stopped" }));
+    if (meta.error) parts.push(el("span", { class: "err", text: "Error: " + meta.error }));
+    if (isLast && !S.busy) parts.push(el("button", { class: "btn ghost small", text: "Regenerate", onclick: regenerate }));
+    return el("div", { class: "meta" }, parts);
+  }
+
+  function assistantNode(m, isLast, streaming = false) {
+    const body = el("div", {});
+    if (m.reasoning) {
+      const det = el("details", { class: "thinking" }, el("summary", { text: streaming && !m.content ? "Thinking…" : "Thoughts" }));
+      const md = el("div", { class: "md" }); md.innerHTML = renderMd(m.reasoning);
+      det.append(md);
+      if (streaming && !m.content) det.open = true;
+      body.append(det);
+    }
+    const md = el("div", { class: "md" + (streaming ? " cursor" : "") });
+    md.innerHTML = renderMd(m.content);
+    body.append(md);
+    if (m.status) body.append(el("div", { class: "status", text: m.status }));
+    return el("div", { class: "msg assistant" },
+      el("div", { class: "role" }, "Assistant"), body,
+      streaming ? null : metaLine(m.meta || {}, isLast));
+  }
+
+  function renderMessages() {
+    const box = $("#messages");
+    box.replaceChildren();
+    if (!S.chatId && !S.live) {
+      box.append(el("div", { class: "welcome" },
+        el("h1", { text: "What can I help with?" }),
+        el("p", { text: S.state && S.state.models.length ?
+          "Everything runs on this PC. Pick a model above, or leave it on Auto." :
+          "No models found yet. Open Settings (gear icon) > Models to add a folder." })));
+      return;
+    }
+    const lastAsst = [...S.messages].reverse().find(m => m.role === "assistant");
+    for (const m of S.messages) {
+      if (m.role === "user") {
+        box.append(el("div", { class: "msg user" }, el("div", { class: "role", text: "You" }),
+          el("div", { class: "bubble", text: m.content })));
+      } else if (m.role === "assistant") {
+        box.append(assistantNode(m, m === lastAsst && S.messages[S.messages.length - 1] === m));
+      }
+    }
+    if (S.live) {
+      S.live.el = assistantNode(S.live, false, true);
+      box.append(S.live.el);
+    }
+    box.scrollTop = box.scrollHeight;
+  }
+
+  let rafPending = false;
+  let lastLiveRender = 0;
+  function renderLive() {
+    if (rafPending) return;
+    rafPending = true;
+    // Every redraw re-parses and re-highlights the whole reply, so long replies
+    // redraw less often (up to 4x/s) to keep typing and scrolling smooth.
+    const len = S.live ? S.live.content.length + S.live.reasoning.length : 0;
+    const wait = Math.max(0, lastLiveRender + Math.min(250, len / 100) - performance.now());
+    setTimeout(() => requestAnimationFrame(() => {
+      rafPending = false;
+      lastLiveRender = performance.now();
+      if (!S.live) return;
+      const box = $("#messages");
+      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+      const node = assistantNode(S.live, false, true);
+      if (S.live.el && S.live.el.isConnected) S.live.el.replaceWith(node); else box.append(node);
+      S.live.el = node;
+      if (atBottom) box.scrollTop = box.scrollHeight;
+    }), wait);
+  }
+
+  function setBusy(b) {
+    S.busy = b;
+    $("#send-btn").hidden = b;
+    $("#stop-btn").hidden = !b;
+  }
+
+  async function send(agentOverride) {
+    const input = $("#input");
+    const text = input.value.trim();
+    if (S.busy) return;
+    // An attached image goes with the typed question (no text needed — defaults to a general ask).
+    if (S.pendingImage) {
+      input.value = ""; autosize(); updateRouteHint();
+      await sendWithImage(text);
+      return;
+    }
+    if (!text) return;
+    if (!S.chatId) {
+      const c = await api.create_chat();
+      S.chatId = c.id;
+    }
+    // agentOverride lets "keep going" continue an agent task even when the wrench
+    // is off (auto-routed builds). Ignore anything that isn't a real boolean
+    // (e.g. a click event passed by an onclick handler).
+    const useAgent = (agentOverride === true || agentOverride === false) ? agentOverride : S.agentMode;
+    input.value = ""; autosize(); updateRouteHint();
+    S.messages.push({ role: "user", content: text });
+    S.live = { content: "", reasoning: "", meta: {}, status: "Routing…" };
+    setBusy(true);
+    renderMessages();
+    const res = await api.send(S.chatId, text, $("#model-picker").value, useAgent);
+    if (!res.ok) { S.live = null; setBusy(false); toast(res.error, true); openChat(S.chatId); }
+    loadChats();
+  }
+
+  function lastTurnWasAgent() {
+    for (let i = S.messages.length - 1; i >= 0; i--) {
+      if (S.messages[i].role === "assistant")
+        return !!(S.messages[i].meta && S.messages[i].meta.agent);
+    }
+    return false;
+  }
+
+  const CONTINUE_PHRASE = "Keep going.";
+  function continueTask() {
+    if (S.busy) return;
+    const input = $("#input");
+    if (input.value.trim() === "") input.value = CONTINUE_PHRASE;
+    // Continue in the same mode as the last turn, so an agent/build keeps building
+    // even when it was auto-routed (wrench off) rather than toggled on.
+    send(S.agentMode || lastTurnWasAgent());
+  }
+
+  async function regenerate() {
+    if (S.busy || !S.chatId) return;
+    if (S.messages.length && S.messages[S.messages.length - 1].role === "assistant") S.messages.pop();
+    S.live = { content: "", reasoning: "", meta: {}, status: "Regenerating…" };
+    setBusy(true);
+    renderMessages();
+    const res = await api.regenerate(S.chatId, $("#model-picker").value);
+    if (!res.ok) { S.live = null; setBusy(false); toast(res.error, true); }
+  }
+
+  // ---------------- backend events ----------------
+  window.LocalAI = {
+    async _openForTest(chatId) { await loadChats(); await openChat(chatId); },
+    onEvent(ev) {
+      switch (ev.type) {
+        case "server":
+          renderServer(ev.status, ev.label);
+          if (S.live && ev.status.state === "loading") { S.live.status = `Loading ${ev.label}… (first load can take a while)`; renderLive(); }
+          if (S.live && ev.status.state === "ready") { S.live.status = ""; renderLive(); }
+          if (ev.status.state === "ready" && ev.load_seconds) toast(`${ev.label} loaded in ${ev.load_seconds}s`);
+          break;
+        case "gen_start":
+          if (S.live && ev.chat_id === S.chatId) {
+            S.live.meta = ev.meta;
+            if (ev.meta.agent)
+              S.live.status = `🔧 Agent${ev.meta.agent_auto ? " (build task)" : ""} → ${ev.meta.model_name}`;
+            else
+              S.live.status = ev.meta.routed ? `Auto → ${ev.meta.model_name}` : "";
+            renderLive();
+          }
+          break;
+        case "delta":
+          if (S.live && ev.chat_id === S.chatId) {
+            S.live.status = "";
+            S.live.content += ev.content || "";
+            S.live.reasoning += ev.reasoning || "";
+            renderLive();
+          }
+          break;
+        case "gen_done":
+          setBusy(false);
+          renderServer(ev.server);
+          if (ev.meta && ev.meta.error) toast(ev.meta.error, true);  // always show why a reply stopped, even after partial text
+          S.live = null;
+          if (ev.chat_id === S.chatId) openChat(S.chatId);
+          loadChats();
+          refreshState();
+          break;
+        case "voice_transcript":
+          if (ev.text && ev.text.trim()) { $("#input").value = ev.text.trim(); autosize(); send(); }
+          break;
+        case "voice_status":
+          setVoiceState(ev);
+          break;
+        case "open_chat":
+          if (ev.chat_id) { loadChats(); openChat(ev.chat_id); }
+          break;
+        case "agent_confirm":
+          showAgentConfirm(ev);
+          break;
+        case "agent_action":
+          // live-refresh the agent log if that settings tab is open
+          if (!$("#settings-overlay").hidden && S.settingsTab === "agent") {
+            const sec = SettingsRegistry.list().find(s => s.id === "agent");
+            if (sec) openSettings("agent");
+          }
+          break;
+        case "error":
+          toast(ev.message, true);
+          refreshState();
+          break;
+      }
+    },
+  };
+
+  function setVoiceState(ev) {
+    const b = $("#mic-btn");
+    if (!b) return;
+    const st = ev.state;
+    b.classList.toggle("on", ["ready", "wake", "listening", "starting"].includes(st));
+    b.classList.toggle("listening", st === "listening" || st === "wake");
+    b.classList.toggle("error", st === "error");
+    b.title = ({ off: "Voice input (off)", starting: "Voice input: starting…",
+      ready: "Voice input: listening for the wake word", listening: "Voice input: listening…",
+      wake: "Voice input: heard you", error: "Voice input error" }[st]) || "Voice input";
+    const hint = $("#route-hint");
+    if (st === "listening") hint.textContent = "🎤 listening…";
+    else if (st === "wake") hint.textContent = "🎤 heard you";
+    else if (st === "ready" && hint.textContent.startsWith("🎤")) hint.textContent = "";
+    if (st === "error" && ev.message) toast("Voice: " + ev.message, true);
+  }
+
+  // ---------------- PC agent ----------------
+  let pendingConfirmId = null;
+  const TOOL_NOUN = { run_shell: "commands", write_file: "file writes", delete_path: "deletions",
+                      open_app: "app launches", fetch_web: "web fetches", read_file: "file reads",
+                      list_dir: "folder listings" };
+  function showAgentConfirm(ev) {
+    pendingConfirmId = ev.confirm_id;
+    $("#agent-confirm-text").textContent = ev.description || ("Action: " + ev.tool);
+    const allBtn = $("#agent-confirm-all");
+    if (allBtn) allBtn.textContent = `Allow ${TOOL_NOUN[ev.tool] || "these"} for this task`;
+    $("#agent-confirm-overlay").hidden = false;
+  }
+  function answerAgentConfirm(approved, scope = "once") {
+    const id = pendingConfirmId;
+    pendingConfirmId = null;
+    $("#agent-confirm-overlay").hidden = true;
+    if (id) api.agent_confirm_result(id, approved, scope);
+  }
+  function refreshAgentButton() {
+    const btn = $("#agent-btn");
+    if (!btn) return;
+    const enabled = (S.state?.settings?.agent?.enabled) === true;
+    btn.hidden = !enabled;
+    if (!enabled) S.agentMode = false;
+    btn.classList.toggle("on", S.agentMode);
+    btn.title = S.agentMode
+      ? "PC Agent mode ON — your message runs as an agent task"
+      : "PC Agent mode (off) — let Jarvis use tools on this PC";
+  }
+  function refreshVisionButton() {
+    const btn = $("#vision-btn");
+    if (btn) btn.hidden = (S.state?.settings?.vision?.enabled) !== true;
+  }
+  // Stage an image on the composer so you can type a question and send both together,
+  // instead of firing a fixed prompt the moment an image is attached.
+  function clearPendingImage() {
+    S.pendingImage = null; S.pendingImageNoun = null;
+    const wrap = $("#attach-preview");
+    if (wrap) { wrap.hidden = true; wrap.replaceChildren(); }
+  }
+  function attachImage(dataUrl, noun) {
+    if (!dataUrl) return;
+    S.pendingImage = dataUrl;
+    S.pendingImageNoun = noun || "image";
+    const wrap = $("#attach-preview");
+    if (wrap) {
+      wrap.replaceChildren(
+        el("img", { src: dataUrl, class: "attach-thumb", alt: S.pendingImageNoun }),
+        el("span", { class: "attach-label",
+          text: (noun === "screenshot" ? "Screenshot" : "Image") + " attached — type your question, then Send." }),
+        el("button", { class: "attach-remove", title: "Remove image", text: "×",
+          onclick: clearPendingImage }));
+      wrap.hidden = false;
+    }
+    $("#input").focus();
+  }
+  // Send the staged image together with the typed question.
+  async function sendWithImage(text) {
+    const dataUrl = S.pendingImage, noun = S.pendingImageNoun || "image";
+    if (!dataUrl) return;
+    if (!S.chatId) { const c = await api.create_chat(); S.chatId = c.id; }
+    const prompt = (text || "").trim();
+    S.messages.push({ role: "user", content: (prompt || "What's in this image?") + `\n\n_[${noun} attached]_` });
+    S.live = { content: "", reasoning: "", meta: {}, status: "Looking at the image…" };
+    clearPendingImage();
+    setBusy(true); renderMessages();
+    const res = await api.vision_send(S.chatId, prompt, dataUrl);
+    if (!res.ok) { S.live = null; setBusy(false); toast(res.error, true); openChat(S.chatId); }
+    loadChats();
+  }
+  async function captureAndAsk() {
+    const cap = await api.vision_capture();
+    if (!cap) { toast("Screen capture failed", true); return; }
+    attachImage(cap.data_url, "screenshot");
+  }
+  function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = reject;
+      r.readAsDataURL(file);
+    });
+  }
+  async function handleImageFile(file) {
+    if (!file || !file.type.startsWith("image/")) return false;
+    try { attachImage(await fileToDataUrl(file), "image"); }
+    catch { toast("Could not read that image", true); }
+    return true;
+  }
+
+  // ---------------- settings ----------------
+  async function openSettings(tabId) {
+    await refreshState();
+    $("#settings-overlay").hidden = false;
+    const sections = SettingsRegistry.list();
+    S.settingsTab = tabId || S.settingsTab || sections[0].id;
+    const nav = $("#settings-tabs");
+    nav.replaceChildren(...sections.map(s => el("button", {
+      class: s.id === S.settingsTab ? "active" : "", text: s.title,
+      onclick: () => openSettings(s.id) })));
+    const sec = sections.find(s => s.id === S.settingsTab) || sections[0];
+    const bv = $("#settings-brand .brand-ver");
+    if (bv) bv.textContent = "v" + (S.state.version || "");
+    $("#settings-title").textContent = sec.title;
+    const body = $("#settings-body");
+    body.replaceChildren();
+    S.sectionState[sec.id] = S.sectionState[sec.id] || {};
+    const ctx = {
+      api, state: S.state, toast, sectionState: S.sectionState[sec.id],
+      rerender: () => openSettings(sec.id),
+      refresh: async (rerender = true) => { await refreshState(); if (rerender) openSettings(sec.id); },
+    };
+    try { await sec.render(body, ctx); }
+    catch (e) { body.append(el("div", { class: "notice", text: "This section failed to load: " + e })); }
+  }
+
+  // ---------------- composer ----------------
+  function autosize() {
+    const t = $("#input");
+    t.style.height = "auto";
+    t.style.height = Math.min(t.scrollHeight, 260) + "px";
+  }
+
+  async function init() {
+    api = window.pywebview.api;
+    await refreshState();
+    await loadChats();
+    renderMessages();
+
+    $("#new-chat").addEventListener("click", newChat);
+    let searchTimer;
+    $("#search").addEventListener("input", e => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { S.query = e.target.value.trim(); loadChats(); }, 200);
+    });
+    $("#send-btn").addEventListener("click", () => send());
+    $("#stop-btn").addEventListener("click", () => api.stop());
+    $("#input").addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+      // Tab on an empty box = "keep going" — continue a build/agent task without retyping.
+      else if (e.key === "Tab" && !e.isComposing && $("#input").value.trim() === "") {
+        e.preventDefault();
+        continueTask();
+      }
+    });
+    $("#input").addEventListener("input", () => { autosize(); updateRouteHint(); });
+    $("#model-picker").addEventListener("change", async e => {
+      await api.update_settings("general", { model_choice: e.target.value });
+      S.state.settings.general.model_choice = e.target.value;
+      updateRouteHint();
+    });
+    $("#unload-btn").addEventListener("click", async () => { await api.unload_model(); refreshState(); });
+    $("#open-settings").addEventListener("click", () => openSettings());
+    $("#mic-btn").addEventListener("click", async () => {
+      const cur = (S.state.settings.voice_in && S.state.settings.voice_in.enabled) === true;
+      await api.update_settings("voice_in", { enabled: !cur });
+      S.state.settings.voice_in = { ...(S.state.settings.voice_in || {}), enabled: !cur };
+      setVoiceState({ state: !cur ? "starting" : "off" });
+      toast(!cur ? "Voice input on — listening" : "Voice input off");
+    });
+    if (S.state.settings.voice_in && S.state.settings.voice_in.enabled) setVoiceState({ state: "starting" });
+    $("#agent-btn").addEventListener("click", () => {
+      S.agentMode = !S.agentMode;
+      refreshAgentButton();
+      toast(S.agentMode ? "PC Agent mode on — your next message runs as an agent task" : "PC Agent mode off");
+    });
+    $("#agent-confirm-yes").addEventListener("click", () => answerAgentConfirm(true));
+    $("#agent-confirm-all").addEventListener("click", () => answerAgentConfirm(true, "task"));
+    $("#agent-confirm-no").addEventListener("click", () => answerAgentConfirm(false));
+    $("#vision-btn").addEventListener("click", captureAndAsk);
+    $("#attach-btn").addEventListener("click", () => $("#attach-input").click());
+    $("#attach-input").addEventListener("change", async e => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (f) await handleImageFile(f);
+    });
+    // Paste an image straight into the chat box
+    $("#input").addEventListener("paste", async e => {
+      const items = (e.clipboardData && e.clipboardData.items) || [];
+      for (const it of items) {
+        if (it.type && it.type.startsWith("image/")) {
+          e.preventDefault();
+          await handleImageFile(it.getAsFile());
+          return;
+        }
+      }
+    });
+    // Drag an image file onto the composer
+    const composer = $("#composer");
+    composer.addEventListener("dragover", e => { e.preventDefault(); composer.classList.add("drop"); });
+    composer.addEventListener("dragleave", () => composer.classList.remove("drop"));
+    composer.addEventListener("drop", async e => {
+      e.preventDefault(); composer.classList.remove("drop");
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) await handleImageFile(f);
+    });
+    refreshAgentButton();
+    refreshVisionButton();
+    $("#close-settings").addEventListener("click", () => { $("#settings-overlay").hidden = true; refreshState(); renderMessages(); });
+    $("#settings-overlay").addEventListener("click", e => { if (e.target.id === "settings-overlay") $("#close-settings").click(); });
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape" && !$("#settings-overlay").hidden) $("#close-settings").click();
+      if (e.key === "n" && e.ctrlKey) { e.preventDefault(); newChat(); }
+    });
+
+    // Copy buttons on code blocks; links never navigate away (offline app).
+    $("#messages").addEventListener("click", e => {
+      const btn = e.target.closest(".copy-btn");
+      if (btn) {
+        copyText(btn.closest(".codeblock").querySelector("code").innerText);
+        btn.textContent = "Copied"; setTimeout(() => (btn.textContent = "Copy"), 1200);
+        return;
+      }
+      const a = e.target.closest("a");
+      if (a) { e.preventDefault(); copyText(a.getAttribute("href") || ""); toast("Link copied (links are not opened from Jarvis)"); }
+    });
+    $("#input").focus();
+  }
+
+  window.addEventListener("pywebviewready", init);
+})();

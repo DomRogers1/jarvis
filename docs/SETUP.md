@@ -134,10 +134,40 @@ Your chats, settings and logs are stored in a local `data\` folder (never commit
 - **Phone remote:** **Settings → Remote (phone)** serves a small page you can open from
   your phone over [Tailscale](https://tailscale.com). It's token-gated and bound to your
   private network — never exposed to the public internet. You sign in to Tailscale
-  yourself.
+  yourself. See **Setting up phone access** below for the one-time firewall step.
 - **PC Agent / autonomous mode:** **Settings → PC Agent**. Off by default. Add the
   folders it may touch; destructive actions ask first unless you turn on autonomous
   mode. Keep the kill switch in mind for long unattended runs.
+
+### Setting up phone access (remote over Tailscale)
+
+The remote page is served over [Tailscale](https://tailscale.com), a private mesh VPN, so
+your phone reaches your PC directly and nothing is ever exposed to the public internet.
+
+1. **Install Tailscale on both devices** and sign in to the *same* account on your PC and
+   your phone (tailscale.com). You do this yourself — Jarvis never logs in for you.
+2. In Jarvis, open **Settings → Remote (phone)**, turn it on, and leave the bind mode on
+   **Tailscale**.
+3. **Open the Windows Firewall for the remote port (one time).** Windows blocks incoming
+   connections by default, so even with Tailscale working the phone can't reach the PC
+   until you add an inbound rule. In PowerShell, run this and approve the admin (UAC)
+   prompt — it allows **only** TCP port 8765, **only** from your own tailnet
+   (`100.64.0.0/10`), **only** on the Private profile:
+   ```powershell
+   Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-Command',"New-NetFirewallRule -DisplayName 'Jarvis Remote (Tailscale)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8765 -Profile Private -RemoteAddress 100.64.0.0/10"
+   ```
+   (Using a different port? Change `8765` to match Settings → Remote. To remove the rule
+   later: `Remove-NetFirewallRule -DisplayName 'Jarvis Remote (Tailscale)'`.)
+4. **Open the link on the phone by scanning the QR code** in Settings → Remote — don't
+   hand-type it. The link carries a long access token; typing it, or *tapping* a copy of it
+   (which can silently drop the `?k=...` part), almost always mangles it and you'll see
+   "Unauthorized". Scanning the QR is the reliable way.
+5. Press **Test connection** in Settings → Remote any time. It checks Tailscale, the bind
+   address, the firewall rule, and token lockouts, and tells you exactly what to fix.
+
+> **"Unauthorized" even with the right link?** After 8 bad token attempts the server locks
+> that device out for 5 minutes. Toggle remote access off and on (clears it instantly),
+> then scan the QR again.
 
 ---
 

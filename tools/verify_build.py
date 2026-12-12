@@ -117,7 +117,7 @@ checks = {
     "31 remote access: keep PC awake":       V("localai.remote", "_KeepAwake", "_apply_keepawake", "set_keepawake")
                                              and V("localai.api", "remote_set_keepawake")
                                              and has_text("sections/remote.js", "remote_set_keepawake"),
-    "32 remote access: test-connection":     V("localai.remote", "diagnose") and V("localai.api", "remote_diagnose")
+    "32 remote access: test-connection":     V("localai.remote", "diagnose", "_firewall_rule_present") and V("localai.api", "remote_diagnose")
                                              and has_text("sections/remote.js", "remote_diagnose"),
     "33 remote access: phone PWA + alerts":  V("localai.remote", "_APP_ICON", "_ICON_SVG_SRC", "_PAGE_SRC"),
     "40 remote access: auto-rebind to Tailscale": V("localai.remote", "_bind", "_stop_server",

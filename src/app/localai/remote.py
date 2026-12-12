@@ -61,6 +61,52 @@ def tailscale_ip() -> str | None:
     return None
 
 
+# The exact command to open the firewall for the phone, shown in diagnostics and docs.
+# Self-elevating (pops UAC); scoped to the tailnet only (100.64.0.0/10), Private profile.
+_FIREWALL_FIX = (
+    "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-Command',"
+    "\"New-NetFirewallRule -DisplayName 'Jarvis Remote (Tailscale)' -Direction Inbound "
+    "-Action Allow -Protocol TCP -LocalPort {port} -Profile Private -RemoteAddress 100.64.0.0/10\""
+)
+
+
+def _firewall_rule_present(port: int) -> str:
+    """Best-effort check for a Windows Firewall inbound-allow rule covering `port`.
+
+    Returns 'ok', 'missing', or 'unknown' (couldn't determine). This is the #1 reason
+    a correctly-bound server is unreachable from the phone. Reading firewall rules does
+    not need admin (creating them does), so this is safe to run from the app.
+    """
+    if os.name != "nt":
+        return "unknown"
+    # Check for our own "Jarvis Remote (Tailscale)" rule (what the fix command creates) and
+    # confirm it is enabled, inbound-allow, and scoped to THIS TCP port. Rule-first, because
+    # the port-first `Get-NetFirewallPortFilter -Protocol TCP | ?{LocalPort -eq ...}` pipe is
+    # unreliable (returns nothing even when a matching rule exists). If someone opened the
+    # port under a different rule name we'll say "missing" and suggest the command — harmless,
+    # since re-running it just (re)creates the named rule.
+    ps = (
+        "$ErrorActionPreference='SilentlyContinue';"
+        f"$p='{int(port)}';$ok=$false;"
+        "$n=Get-NetFirewallRule -DisplayName 'Jarvis Remote (Tailscale)'|"
+        "?{$_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow'};"
+        "foreach($x in $n){$pf=$x|Get-NetFirewallPortFilter;"
+        "if($pf.Protocol -eq 'TCP' -and ($pf.LocalPort -eq $p -or $pf.LocalPort -eq 'Any')){$ok=$true}};"
+        "if($ok){'OK'}else{'NONE'}"
+    )
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                             capture_output=True, timeout=15, creationflags=_CREATE_NO_WINDOW)
+        txt = out.stdout.decode("utf-8", "ignore")
+        if "OK" in txt:
+            return "ok"
+        if "NONE" in txt:
+            return "missing"
+    except Exception:
+        pass
+    return "unknown"
+
+
 def _resolve_bind(mode: str) -> tuple[str, str | None]:
     """Return (host_to_bind, tailscale_ip_or_None) for the chosen mode."""
     if mode == "localhost":
@@ -188,6 +234,7 @@ class RemoteHub:
         }
 
     def start(self) -> dict:
+        self._fails.clear()          # enabling/restarting clears any IP lockouts
         self._bind()
         self._apply_keepawake()
         self._start_monitor()
@@ -303,8 +350,33 @@ class RemoteHub:
         except Exception as e:
             rdetail = f"Nothing is accepting connections on {probe}:{port} ({type(e).__name__})."
         add("Server reachable", reachable, "" if reachable else rdetail)
+        if mode == "tailscale":
+            fw = _firewall_rule_present(port)
+            if fw == "missing":
+                add(f"Firewall allows port {port}", False,
+                    "Windows Firewall has no inbound rule for this port, so phones on your "
+                    "tailnet can't reach this PC (the connection is silently dropped). In "
+                    "PowerShell, run this and approve the admin prompt:  "
+                    + _FIREWALL_FIX.format(port=port))
+            elif fw == "unknown":
+                add(f"Firewall allows port {port}", True,
+                    "Couldn't verify the firewall rule automatically. If the phone can't "
+                    "connect, run this in PowerShell (approve the admin prompt):  "
+                    + _FIREWALL_FIX.format(port=port))
+            else:
+                add(f"Firewall allows port {port}", True, "")
         add("Access token set", bool(self._token()),
             "" if self._token() else 'Press "New token" to create one.')
+        now = time.time()
+        locked = [rec for rec in self._fails.values() if rec[1] > now]
+        if locked:
+            remain = int(max(r[1] for r in locked) - now)
+            add("No device locked out", False,
+                f"{len(locked)} device(s) are temporarily blocked after too many bad token "
+                f"attempts. Wait about {remain}s, or toggle remote access off and on to clear "
+                "it now — then reopen the link by scanning the QR (don't hand-type the token).")
+        else:
+            add("No device locked out", True, "")
         phone = self.connected_recently()
         add("Phone connected recently", phone,
             "A phone checked in within the last 90s." if phone else "No phone has connected yet (this is fine).")

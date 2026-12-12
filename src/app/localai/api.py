@@ -474,7 +474,37 @@ class Api:
         return True
 
     def voice_status(self):
-        return {"running": bool(self._voice and self._voice.is_running())}
+        return {"running": bool(self._voice and self._voice.is_running()),
+                "handsfree": bool(self._settings.get("voice_in", "continuous", False)
+                                   and self._settings.get("voice_in", "enabled", False))}
+
+    def voice_conversation(self, on: bool):
+        """Enter/leave hands-free voice mode: one click turns on mic + spoken replies +
+        continuous follow-up and starts listening right away; off restores the prior
+        toggles. Each spoken reply then reopens the mic (via _relisten_after_speech),
+        so talk/listen loops like a call until turned off."""
+        on = bool(on)
+        if not self._voice:
+            return {"ok": False, "error": "Voice input isn't available on this PC.", "on": False}
+        if on:
+            self._conv_prev = {
+                "voice_in": self._settings.get("voice_in", "enabled", False),
+                "voice_out": self._settings.get("voice_out", "enabled", False),
+                "continuous": self._settings.get("voice_in", "continuous", False),
+            }
+            self.update_settings("voice_in", {"enabled": True, "continuous": True})
+            self._settings.update("voice_out", {"enabled": True})
+            try:
+                if self._voice.is_running():
+                    self._voice.listen()          # start talking now, skip the wake word
+            except Exception:
+                pass
+        else:
+            prev = getattr(self, "_conv_prev", None) or {}
+            self._settings.update("voice_out", {"enabled": prev.get("voice_out", False)})
+            self.update_settings("voice_in", {"continuous": prev.get("continuous", False),
+                                              "enabled": prev.get("voice_in", False)})
+        return {"ok": True, "on": on}
 
     # --- assistant: persona, reminders, briefing, health ------------------
     def assistant_status(self):

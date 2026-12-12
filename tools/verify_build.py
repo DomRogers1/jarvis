@@ -139,6 +139,11 @@ checks = {
                                          and has_text("index.html", "folder-chip", "folder-btn")
                                          and has_text("app.js", "pinFolder", "renderFolderChip")
                                          and has_text("app.css", "folder-chip"),
+    "44 hands-free voice mode": V("localai.api", "voice_conversation")
+                                and V("localai.settings_store", "continuous")
+                                and has_text("index.html", "call-btn")
+                                and has_text("app.js", "toggleHandsFree", "voice_conversation")
+                                and has_text("app.css", "call-btn"),
     "34 JARVIS persona + boot greeting":     V("localai.assistant", "AssistantHub", "persona_prompt", "greeting")
                                              and V("localai.api", "_persona_prompt", "assistant_status")
                                              and has_text("sections/assistant.js", "persona_enabled")

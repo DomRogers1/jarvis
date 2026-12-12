@@ -19,6 +19,7 @@
     chatMode: "normal",   // "normal" | "shannon" | "rea" | "persona:<id>"
     personas: [],
     chatFolder: "",       // project folder pinned to the open chat ("" = none)
+    handsFree: false,     // hands-free voice conversation mode
   };
 
   // ---------------- markdown ----------------
@@ -528,6 +529,27 @@
     if (st === "error" && ev.message) toast("Voice: " + ev.message, true);
   }
 
+  // ---------------- hands-free voice mode ----------------
+  function renderCallBtn() {
+    const b = $("#call-btn");
+    if (!b) return;
+    b.classList.toggle("active", S.handsFree);
+    b.title = S.handsFree
+      ? "Hands-free voice mode ON — click to stop"
+      : "Hands-free voice mode — talk and listen continuously";
+  }
+  async function toggleHandsFree() {
+    const next = !S.handsFree;
+    const res = await api.voice_conversation(next);
+    if (res && res.ok === false) { toast(res.error || "Voice not available", true); return; }
+    S.handsFree = next;
+    // reflect the mic / spoken-reply toggles the backend just changed
+    S.state.settings.voice_in = { ...(S.state.settings.voice_in || {}), enabled: next, continuous: next };
+    renderCallBtn();
+    toast(next ? "Hands-free mode on — just talk, Jarvis listens after each reply"
+               : "Hands-free mode off");
+  }
+
   // ---------------- PC agent ----------------
   let pendingConfirmId = null;
   const TOOL_NOUN = { run_shell: "commands", write_file: "file writes", delete_path: "deletions",
@@ -691,6 +713,10 @@
       toast(!cur ? "Voice input on — listening" : "Voice input off");
     });
     if (S.state.settings.voice_in && S.state.settings.voice_in.enabled) setVoiceState({ state: "starting" });
+    $("#call-btn").addEventListener("click", toggleHandsFree);
+    S.handsFree = !!(S.state.settings.voice_in && S.state.settings.voice_in.enabled
+                     && S.state.settings.voice_in.continuous);
+    renderCallBtn();
     $("#agent-btn").addEventListener("click", () => {
       S.agentMode = !S.agentMode;
       refreshAgentButton();

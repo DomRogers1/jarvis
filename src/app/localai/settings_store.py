@@ -42,7 +42,10 @@ DEFAULTS = {
     "voice_out": {"enabled": False, "voice": None, "speed": 1.0, "final_only": True},
     "voice_in": {"enabled": False, "wake_enabled": True, "wake_word": "hey_jarvis",
                  "whisper_model": "base", "device_index": None, "ptt_hotkey": "f8",
-                 "barge_in": True},
+                 "barge_in": True,
+                 # Hands-free: after a spoken reply, reopen the mic for a follow-up with no
+                 # wake word, so talk/listen loops like a call. Driven by the call button.
+                 "continuous": False},
     "agent": {
         "enabled": False,
         # Safe default: only the user's Documents folder. Full disk is never allowed;

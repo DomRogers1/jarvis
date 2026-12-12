@@ -76,6 +76,12 @@ select option { background: var(--bg-2); }
 #topbar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
 #model-picker { min-width: 260px; max-width: 360px; }
 .pill { font-size: 12px; padding: 3px 10px; border-radius: 99px; background: var(--bg-3); color: var(--text-2); white-space: nowrap; }
+
+/* Chat-mode switch (Chat / Shannon / REA) in the topbar */
+.mode-switch { display: inline-flex; gap: 2px; padding: 2px; background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; flex: none; }
+.mode-switch .mode-opt { border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 12px; font-weight: 600; padding: 3px 11px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.mode-switch .mode-opt:hover { color: var(--text); background: var(--bg-3); }
+.mode-switch .mode-opt.active { color: #fff; background: var(--accent); }
 .pill .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--text-3); }
 .pill.ready .dot { background: var(--ok); }
 .pill.loading .dot { background: var(--warn); animation: pulse 1s infinite; }

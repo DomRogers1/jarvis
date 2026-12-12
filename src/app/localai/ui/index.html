@@ -25,6 +25,11 @@
   <main id="main">
     <header id="topbar">
       <select id="model-picker" title="Model (Auto lets the router choose)"></select>
+      <div id="mode-switch" class="mode-switch" role="tablist" aria-label="Chat mode">
+        <button class="mode-opt active" data-mode="normal" type="button" role="tab" title="Normal chat with the local model">Chat</button>
+        <button class="mode-opt" data-mode="shannon" type="button" role="tab" title="Shannon — AI pentester, scans your own local test targets">Shannon</button>
+        <button class="mode-opt" data-mode="rea" type="button" role="tab" title="REA — reverse-engineering / binary-analysis agent">REA</button>
+      </div>
       <span id="route-hint" class="muted"></span>
       <span class="spacer"></span>
       <span id="server-status" class="pill"></span>

@@ -51,6 +51,7 @@ class Api:
         self._assistant = None                 # set by main: persona / reminders / briefing
         self._voice_pending = False            # a voice transcript is about to arrive via send()
         self._last_from_voice = False          # did the turn now generating come from voice?
+        self._forced_tool = None               # chat mode: force REA/Shannon for the next agent run
         self._ctx_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ctx")
 
     # --- plumbing ---------------------------------------------------------
@@ -949,12 +950,14 @@ class Api:
             output_cb=out)
 
     # --- generation -------------------------------------------------------
-    def send(self, chat_id: str, text: str, model_choice: str = "auto", use_agent: bool = False):
+    def send(self, chat_id: str, text: str, model_choice: str = "auto",
+             use_agent: bool = False, mode: str = "normal"):
         if self._busy:
             return {"ok": False, "error": "Already generating"}
         text = (text or "").strip()
         if not text:
             return {"ok": False, "error": "Empty message"}
+        mode = (mode or "normal").lower()
         from_voice = bool(self._voice_pending)
         self._voice_pending = False
         self._last_from_voice = from_voice
@@ -968,6 +971,14 @@ class Api:
         handled = self._maybe_reminder_intent(chat_id, text)
         if handled is not None:
             return handled
+        # Chat mode: "shannon"/"rea" route this message to that external tool, run as an
+        # agent task (the tool runs via run_shell), regardless of the wrench. "normal" keeps
+        # the usual behaviour below.
+        if mode in self._EXTERNAL_HINTS:
+            self._forced_tool = mode
+            self._start_agent(chat_id, model_choice, auto=False)
+            return {"ok": True}
+        self._forced_tool = None
         agent_on = self._settings.get("agent", "enabled", False)
         # Run as an agent task when the wrench is on, or when the agent is enabled
         # and the message clearly asks Jarvis to act on this PC (build/install/files).
@@ -1099,7 +1110,13 @@ class Api:
 
                 allowed = self._settings.get("agent", "allowed_folders", [])
                 turn_ctx = ctx_future.result()
-                ext = agent.explicit_tool(last_user)
+                forced = self._forced_tool
+                self._forced_tool = None
+                if forced and forced in self._EXTERNAL_HINTS:
+                    ext = (forced, last_user)          # chat is in Shannon/REA mode
+                    meta["mode"] = forced
+                else:
+                    ext = agent.explicit_tool(last_user)
                 if ext and ext[0] in self._EXTERNAL_HINTS:
                     turn_ctx.insert(0, "The user explicitly asked to use "
                                        f"{ext[0].upper()}. {self._EXTERNAL_HINTS[ext[0]]}")

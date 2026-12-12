@@ -122,6 +122,10 @@ checks = {
     "33 remote access: phone PWA + alerts":  V("localai.remote", "_APP_ICON", "_ICON_SVG_SRC", "_PAGE_SRC"),
     "40 remote access: auto-rebind to Tailscale": V("localai.remote", "_bind", "_stop_server",
                                                      "_monitor_loop", "_start_monitor"),
+    "41 chat mode switcher (Chat/Shannon/REA)": V("localai.api", "_forced_tool")
+                                               and has_text("index.html", "mode-switch")
+                                               and has_text("app.js", "setChatMode", "chatMode")
+                                               and has_text("app.css", "mode-switch"),
     "34 JARVIS persona + boot greeting":     V("localai.assistant", "AssistantHub", "persona_prompt", "greeting")
                                              and V("localai.api", "_persona_prompt", "assistant_status")
                                              and has_text("sections/assistant.js", "persona_enabled")

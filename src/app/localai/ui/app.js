@@ -16,6 +16,7 @@
     settingsTab: null,
     sectionState: {},
     agentMode: false,
+    chatMode: "normal",   // "normal" | "shannon" | "rea"
   };
 
   // ---------------- markdown ----------------
@@ -97,9 +98,32 @@
   }
 
   let routeTimer;
+  // ---------------- chat mode (Chat / Shannon / REA) ----------------
+  const MODE_PLACEHOLDER = {
+    normal: "Send a message  (Enter to send · Shift+Enter new line · Tab to keep going)",
+    shannon: "Describe a scan of your OWN local test target — runs Shannon (pentester)",
+    rea: "Ask REA to reverse-engineer or analyse something — runs the REA agent",
+  };
+  function setChatMode(mode) {
+    if (!MODE_PLACEHOLDER[mode]) mode = "normal";
+    S.chatMode = mode;
+    try { localStorage.setItem("chatMode", mode); } catch {}
+    document.querySelectorAll("#mode-switch .mode-opt").forEach(b =>
+      b.classList.toggle("active", b.dataset.mode === mode));
+    const inp = $("#input");
+    if (inp) inp.placeholder = MODE_PLACEHOLDER[mode];
+    updateRouteHint();
+  }
+
   function updateRouteHint() {
     clearTimeout(routeTimer);
     const hint = $("#route-hint");
+    if (S.chatMode === "shannon") {
+      hint.textContent = "Shannon mode"; hint.title = "Your message runs Shannon against your own local test target"; return;
+    }
+    if (S.chatMode === "rea") {
+      hint.textContent = "REA mode"; hint.title = "Your message runs the REA reverse-engineering agent"; return;
+    }
     if ($("#model-picker").value !== "auto") { hint.textContent = "Manual override"; return; }
     routeTimer = setTimeout(async () => {
       const text = $("#input").value;
@@ -304,7 +328,7 @@
     S.live = { content: "", reasoning: "", meta: {}, status: "Routing…" };
     setBusy(true);
     renderMessages();
-    const res = await api.send(S.chatId, text, $("#model-picker").value, useAgent);
+    const res = await api.send(S.chatId, text, $("#model-picker").value, useAgent, S.chatMode);
     if (!res.ok) { S.live = null; setBusy(false); toast(res.error, true); openChat(S.chatId); }
     loadChats();
   }
@@ -556,6 +580,9 @@
     });
     $("#send-btn").addEventListener("click", () => send());
     $("#stop-btn").addEventListener("click", () => api.stop());
+    document.querySelectorAll("#mode-switch .mode-opt").forEach(b =>
+      b.addEventListener("click", () => setChatMode(b.dataset.mode)));
+    setChatMode(localStorage.getItem("chatMode") || "normal");
     $("#input").addEventListener("keydown", e => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
       // Tab on an empty box = "keep going" — continue a build/agent task without retyping.

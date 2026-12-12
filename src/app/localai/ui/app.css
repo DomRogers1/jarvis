@@ -140,6 +140,17 @@ details.thinking .md { font-size: 13px; }
   background: var(--bg-3, rgba(255,255,255,.08)); color: var(--text); font-size: 18px; line-height: 1; cursor: pointer; }
 .attach-preview .attach-remove:hover { background: var(--danger, #c0392b); color: #fff; }
 
+/* pinned project folder */
+#folder-btn.active { color: var(--accent); background: var(--bg-3); }
+.folder-chip { max-width: 860px; margin: 0 auto 8px; display: flex; align-items: center; gap: 8px;
+  background: var(--bg-2); border: 1px solid var(--border); border-radius: 12px; padding: 6px 10px;
+  font-size: 13px; color: var(--text-2); }
+.folder-chip .chip-ico { flex: none; }
+.folder-chip > span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-chip .chip-x { flex: none; width: 24px; height: 24px; border-radius: 50%; border: none;
+  background: var(--bg-3, rgba(255,255,255,.08)); color: var(--text); font-size: 16px; line-height: 1; cursor: pointer; }
+.folder-chip .chip-x:hover { background: var(--danger, #c0392b); color: #fff; }
+
 /* ---------- settings ---------- */
 #settings-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 10; }
 .settings-modal { width: min(1040px, 94vw); height: min(720px, 90vh); background: var(--bg-2); border: 1px solid var(--border);

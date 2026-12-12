@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS chats (
     title TEXT NOT NULL,
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL,
-    mode TEXT NOT NULL DEFAULT 'normal'
+    mode TEXT NOT NULL DEFAULT 'normal',
+    folder TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,6 +82,8 @@ class Store:
         cols = {r["name"] for r in self._db.execute("PRAGMA table_info(chats)").fetchall()}
         if "mode" not in cols:
             self._db.execute("ALTER TABLE chats ADD COLUMN mode TEXT NOT NULL DEFAULT 'normal'")
+        if "folder" not in cols:
+            self._db.execute("ALTER TABLE chats ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
 
     def _q(self, sql, args=()):
         with self._lock:
@@ -105,7 +108,8 @@ class Store:
         cid = uuid.uuid4().hex
         self._q("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?,?,?,?)",
                 (cid, title, now, now))
-        return {"id": cid, "title": title, "created_at": now, "updated_at": now, "mode": "normal"}
+        return {"id": cid, "title": title, "created_at": now, "updated_at": now,
+                "mode": "normal", "folder": ""}
 
     def rename_chat(self, chat_id: str, title: str) -> None:
         self._q("UPDATE chats SET title=? WHERE id=?", (title.strip() or "Untitled", chat_id))
@@ -115,6 +119,9 @@ class Store:
         if mode not in ("normal", "shannon", "rea") and not mode.startswith("persona:"):
             mode = "normal"
         self._q("UPDATE chats SET mode=? WHERE id=?", (mode, chat_id))
+
+    def set_chat_folder(self, chat_id: str, folder: str) -> None:
+        self._q("UPDATE chats SET folder=? WHERE id=?", ((folder or "").strip(), chat_id))
 
     def delete_chat(self, chat_id: str) -> None:
         self._q("DELETE FROM chats WHERE id=?", (chat_id,))

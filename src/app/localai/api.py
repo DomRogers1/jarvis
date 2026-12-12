@@ -346,6 +346,57 @@ class Api:
         self._settings.update("personas", {"items": items})
         return {"ok": True}
 
+    # --- pinned project folder (per chat) ---------------------------------
+    def set_chat_folder(self, chat_id: str, folder: str):
+        """Pin (or clear, with "") a project folder for a chat. Its files become
+        context for the model, and an allowed root for the agent in this chat."""
+        folder = (folder or "").strip().strip('"').strip("'")
+        if folder:
+            folder = os.path.abspath(os.path.expanduser(folder))
+            if not os.path.isdir(folder):
+                return {"ok": False, "error": f"Not a folder: {folder}"}
+        self._store.set_chat_folder(chat_id, folder)
+        return {"ok": True, "folder": folder}
+
+    _PROJ_IGNORE = {".git", "node_modules", "__pycache__", "dist", "build", ".venv", "venv",
+                    ".idea", ".vscode", "engine", ".mypy_cache", ".pytest_cache", "target",
+                    ".next", "out", "bin", "obj", ".gradle"}
+
+    def _project_context(self, chat_id: str) -> str:
+        """A compact description of a chat's pinned folder (path + file tree + README
+        head) so the model knows the project without the user re-explaining it."""
+        folder = (self._store.get_chat(chat_id) or {}).get("folder") or ""
+        if not folder or not os.path.isdir(folder):
+            return ""
+        lines, count, LIMIT = [], 0, 200
+        for dirpath, dirnames, filenames in os.walk(folder):
+            dirnames[:] = sorted(d for d in dirnames
+                                 if d not in self._PROJ_IGNORE and not d.startswith("."))
+            rel = os.path.relpath(dirpath, folder)
+            for fn in sorted(filenames):
+                p = fn if rel == "." else (rel + os.sep + fn)
+                lines.append(p.replace("\\", "/"))
+                count += 1
+                if count >= LIMIT:
+                    break
+            if count >= LIMIT:
+                lines.append("… (more files not listed)")
+                break
+        tree = "\n".join(lines) if lines else "(empty folder)"
+        parts = [f"The user has pinned a project folder to this chat:\n{folder}\n\n"
+                 f"Files in it (up to {LIMIT}):\n{tree}"]
+        for name in ("README.md", "README.txt", "README", "readme.md"):
+            rp = os.path.join(folder, name)
+            if os.path.isfile(rp):
+                try:
+                    txt = open(rp, encoding="utf-8", errors="ignore").read()[:1500]
+                except Exception:
+                    txt = ""
+                if txt:
+                    parts.append("Project README (truncated):\n" + txt)
+                break
+        return "\n\n".join(parts)
+
     # --- memory -----------------------------------------------------------
     def memory_list(self):
         return self._store.list_memory()
@@ -993,12 +1044,14 @@ class Api:
         def out(line):
             if chat_id is not None:
                 self._emit("delta", chat_id=chat_id, content=line + "\n", reasoning="")
+        folder = (self._store.get_chat(chat_id) or {}).get("folder") if chat_id else ""
         return agent.Tools(
             self._settings, self._store,
             confirm_cb=self._agent_confirm,
             log_cb=lambda entry: self._emit("agent_action", entry=entry),
             kill=self._agent_kill,
-            output_cb=out)
+            output_cb=out,
+            extra_roots=[folder] if folder else None)
 
     # --- generation -------------------------------------------------------
     def send(self, chat_id: str, text: str, model_choice: str = "auto",
@@ -1165,7 +1218,10 @@ class Api:
                 self._ensure_loaded(model_id)
                 prof = m["profile"]
 
-                allowed = self._settings.get("agent", "allowed_folders", [])
+                allowed = list(self._settings.get("agent", "allowed_folders", []) or [])
+                pinned = (self._store.get_chat(chat_id) or {}).get("folder") or ""
+                if pinned and pinned not in allowed:
+                    allowed.append(pinned)       # list the pinned folder as a root in the prompt
                 turn_ctx = ctx_future.result()
                 forced = self._forced_tool
                 self._forced_tool = None
@@ -1200,7 +1256,7 @@ class Api:
                         "it passes — it will be run to check you before the task is accepted.")
                 msgs = self._build_messages(
                     [agent.system_prompt(allowed), self._memory_system_prompt(),
-                     goal_part, auto_part, verify_part],
+                     self._project_context(chat_id), goal_part, auto_part, verify_part],
                     history, turn_ctx)
 
                 max_steps = int(self._settings.get("agent", "max_steps", 20) or 20)
@@ -1416,7 +1472,7 @@ class Api:
                 persona_sys = persona.get("system", "") if persona else ""
                 msgs = self._build_messages(
                     [self._persona_prompt(), persona_sys, prof.get("system_prompt"),
-                     self._memory_system_prompt()],
+                     self._memory_system_prompt(), self._project_context(chat_id)],
                     history, ctx_future.result())
                 if image:
                     for mm in reversed(msgs):

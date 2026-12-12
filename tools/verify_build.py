@@ -133,6 +133,12 @@ checks = {
                                        and has_text("sections/personas.js", "persona_save")
                                        and has_text("index.html", "sections/personas.js")
                                        and has_text("app.js", "renderModeSwitch", "persona:"),
+    "43 pin a project folder to a chat": V("localai.api", "set_chat_folder", "_project_context")
+                                         and V("localai.storage", "set_chat_folder")
+                                         and V("localai.agent", "extra_roots")
+                                         and has_text("index.html", "folder-chip", "folder-btn")
+                                         and has_text("app.js", "pinFolder", "renderFolderChip")
+                                         and has_text("app.css", "folder-chip"),
     "34 JARVIS persona + boot greeting":     V("localai.assistant", "AssistantHub", "persona_prompt", "greeting")
                                              and V("localai.api", "_persona_prompt", "assistant_status")
                                              and has_text("sections/assistant.js", "persona_enabled")

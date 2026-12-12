@@ -18,6 +18,7 @@
     agentMode: false,
     chatMode: "normal",   // "normal" | "shannon" | "rea" | "persona:<id>"
     personas: [],
+    chatFolder: "",       // project folder pinned to the open chat ("" = none)
   };
 
   // ---------------- markdown ----------------
@@ -151,6 +152,40 @@
     if (S.chatId) api.set_chat_mode(S.chatId, S.chatMode);
   }
 
+  // ---------------- pinned project folder ----------------
+  function renderFolderChip() {
+    const chip = $("#folder-chip");
+    const btn = $("#folder-btn");
+    if (btn) btn.classList.toggle("active", !!S.chatFolder);
+    if (!chip) return;
+    if (!S.chatFolder) { chip.hidden = true; chip.replaceChildren(); return; }
+    const name = S.chatFolder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || S.chatFolder;
+    const clear = el("button", { class: "chip-x", title: "Unpin folder", text: "×" });
+    clear.addEventListener("click", async () => {
+      if (S.chatId) await api.set_chat_folder(S.chatId, "");
+      S.chatFolder = ""; renderFolderChip();
+      const c = S.chats.find(x => x.id === S.chatId); if (c) c.folder = "";
+    });
+    chip.replaceChildren(
+      el("span", { class: "chip-ico", text: "📁" }),
+      el("span", { title: S.chatFolder, text: name }),
+      clear);
+    chip.hidden = false;
+  }
+
+  // Pin a folder to the current chat (creating a chat first if none is open).
+  async function pinFolder() {
+    const path = await api.pick_folder();
+    if (!path) return;
+    if (!S.chatId) { const c = await api.create_chat(); S.chats.unshift(c); await openChat(c.id); }
+    const res = await api.set_chat_folder(S.chatId, path);
+    if (res && res.ok === false) { toast(res.error || "Could not pin folder", true); return; }
+    S.chatFolder = (res && res.folder) || path;
+    const c = S.chats.find(x => x.id === S.chatId); if (c) c.folder = S.chatFolder;
+    renderFolderChip();
+    toast("Folder pinned — its files are now context for this chat");
+  }
+
   function updateRouteHint() {
     clearTimeout(routeTimer);
     const hint = $("#route-hint");
@@ -250,6 +285,8 @@
     S.messages = await api.get_messages(id);
     const c = S.chats.find(x => x.id === id);
     applyMode((c && c.mode) || "normal");   // restore this chat's last-used mode
+    S.chatFolder = (c && c.folder) || "";
+    renderFolderChip();
     renderChatList();
     renderMessages();
     $("#input").focus();
@@ -259,6 +296,8 @@
     S.chatId = null;
     S.messages = [];
     applyMode(localStorage.getItem("chatMode") || "normal");   // new chats inherit the last-used mode
+    S.chatFolder = "";
+    renderFolderChip();
     renderChatList();
     renderMessages();
     $("#input").focus();
@@ -662,6 +701,7 @@
     $("#agent-confirm-no").addEventListener("click", () => answerAgentConfirm(false));
     $("#vision-btn").addEventListener("click", captureAndAsk);
     $("#attach-btn").addEventListener("click", () => $("#attach-input").click());
+    $("#folder-btn").addEventListener("click", pinFolder);
     $("#attach-input").addEventListener("change", async e => {
       const f = e.target.files && e.target.files[0];
       e.target.value = "";

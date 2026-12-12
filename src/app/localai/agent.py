@@ -120,13 +120,17 @@ class Denied(Exception):
 class Tools:
     """Executes tool calls behind the guardrails. Stateless except for config."""
 
-    def __init__(self, settings, store, confirm_cb=None, log_cb=None, kill=None, output_cb=None):
+    def __init__(self, settings, store, confirm_cb=None, log_cb=None, kill=None, output_cb=None,
+                 extra_roots=None):
         self._settings = settings
         self._store = store
         self._confirm_cb = confirm_cb      # (tool, description) -> bool
         self._log_cb = log_cb              # (entry_dict) -> None
         self._output_cb = output_cb        # (text) -> None   live stdout of long commands
         self._kill = kill or threading.Event()
+        # A folder pinned to the current chat is an allowed root for this run only,
+        # on top of the configured ones (not persisted to settings).
+        self._extra_roots = [p for p in (extra_roots or []) if p]
 
     # -- guardrails -------------------------------------------------------
     def _cfg(self):
@@ -134,7 +138,7 @@ class Tools:
 
     def _allowed_roots(self) -> list[Path]:
         roots = []
-        for p in (self._cfg().get("allowed_folders") or []):
+        for p in list(self._cfg().get("allowed_folders") or []) + list(self._extra_roots):
             try:
                 roots.append(Path(p).expanduser().resolve())
             except Exception:

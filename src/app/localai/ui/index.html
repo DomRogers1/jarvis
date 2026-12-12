@@ -42,6 +42,7 @@
 
     <footer id="composer">
       <div id="attach-preview" class="attach-preview" hidden></div>
+      <div id="folder-chip" class="folder-chip" hidden></div>
       <div class="composer-box">
         <button id="agent-btn" class="icon-btn" title="PC Agent mode (off) — let Jarvis use tools on this PC" hidden>
           <svg viewBox="0 0 24 24" class="ico"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-6 6a1.5 1.5 0 0 0 2 2l6-6a4 4 0 0 0 5.4-5.4l-2.3 2.3-2-2 2.3-2.3z"/></svg>
@@ -53,6 +54,9 @@
           <svg viewBox="0 0 24 24" class="ico"><path d="M21 12.5 12 21a5 5 0 0 1-7-7l9-9a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>
         </button>
         <input id="attach-input" type="file" accept="image/*" hidden />
+        <button id="folder-btn" class="icon-btn" title="Pin a project folder to this chat">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M3 6h6l2 2h10v10H3z"/></svg>
+        </button>
         <textarea id="input" rows="1" placeholder="Send a message  (Enter to send · Shift+Enter new line · Tab to keep going)"></textarea>
         <button id="send-btn" class="btn primary" title="Send">Send</button>
         <button id="stop-btn" class="btn danger" title="Stop generating" hidden>Stop</button>

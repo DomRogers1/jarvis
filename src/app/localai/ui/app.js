@@ -16,7 +16,8 @@
     settingsTab: null,
     sectionState: {},
     agentMode: false,
-    chatMode: "normal",   // "normal" | "shannon" | "rea"
+    chatMode: "normal",   // "normal" | "shannon" | "rea" | "persona:<id>"
+    personas: [],
   };
 
   // ---------------- markdown ----------------
@@ -98,20 +99,47 @@
   }
 
   let routeTimer;
-  // ---------------- chat mode (Chat / Shannon / REA) ----------------
+  // ---------------- chat mode (Chat / personas / Shannon / REA) ----------------
   const MODE_PLACEHOLDER = {
     normal: "Send a message  (Enter to send · Shift+Enter new line · Tab to keep going)",
     shannon: "Describe a scan of your OWN local test target — runs Shannon (pentester)",
     rea: "Ask REA to reverse-engineer or analyse something — runs the REA agent",
   };
+  const personaOfMode = mode =>
+    (mode && mode.startsWith("persona:")) ? S.personas.find(p => p.id === mode.slice(8)) : null;
+  const modeValid = mode => !!MODE_PLACEHOLDER[mode] || !!personaOfMode(mode);
+  function placeholderFor(mode) {
+    const p = personaOfMode(mode);
+    return p ? `Chatting as ${p.name}` : (MODE_PLACEHOLDER[mode] || MODE_PLACEHOLDER.normal);
+  }
+
+  // Build the switcher buttons from the current personas: Chat · <personas> · Shannon · REA.
+  async function renderModeSwitch() {
+    try { S.personas = (await api.personas_list()) || []; } catch { S.personas = []; }
+    const box = $("#mode-switch");
+    if (!box) return;
+    box.replaceChildren();
+    const add = (mode, label, title) => {
+      const b = el("button", { class: "mode-opt", type: "button", role: "tab", title: title || "" });
+      b.dataset.mode = mode; b.textContent = label;
+      b.addEventListener("click", () => chooseMode(mode));
+      box.append(b);
+    };
+    add("normal", "Chat", "Normal chat with the local model");
+    for (const p of S.personas) add("persona:" + p.id, p.name, p.system ? p.system.slice(0, 120) : "Custom persona");
+    add("shannon", "Shannon", "Shannon — AI pentester (your own local test targets)");
+    add("rea", "REA", "REA — reverse-engineering agent");
+    applyMode(modeValid(S.chatMode) ? S.chatMode : "normal");
+  }
+
   // Reflect a mode in the UI only (no persistence) — used when opening a chat.
   function applyMode(mode) {
-    if (!MODE_PLACEHOLDER[mode]) mode = "normal";
+    if (!modeValid(mode)) mode = "normal";
     S.chatMode = mode;
     document.querySelectorAll("#mode-switch .mode-opt").forEach(b =>
       b.classList.toggle("active", b.dataset.mode === mode));
     const inp = $("#input");
-    if (inp) inp.placeholder = MODE_PLACEHOLDER[mode];
+    if (inp) inp.placeholder = placeholderFor(mode);
     updateRouteHint();
   }
 
@@ -126,6 +154,12 @@
   function updateRouteHint() {
     clearTimeout(routeTimer);
     const hint = $("#route-hint");
+    const persona = personaOfMode(S.chatMode);
+    if (persona) {
+      hint.textContent = persona.name + " persona";
+      hint.title = persona.system ? persona.system.slice(0, 200) : "Custom persona";
+      return;
+    }
     if (S.chatMode === "shannon") {
       hint.textContent = "Shannon mode"; hint.title = "Your message runs Shannon against your own local test target"; return;
     }
@@ -375,6 +409,7 @@
   // ---------------- backend events ----------------
   window.LocalAI = {
     async _openForTest(chatId) { await loadChats(); await openChat(chatId); },
+    reloadModes() { return renderModeSwitch(); },
     onEvent(ev) {
       switch (ev.type) {
         case "server":
@@ -591,9 +626,8 @@
     });
     $("#send-btn").addEventListener("click", () => send());
     $("#stop-btn").addEventListener("click", () => api.stop());
-    document.querySelectorAll("#mode-switch .mode-opt").forEach(b =>
-      b.addEventListener("click", () => chooseMode(b.dataset.mode)));
-    applyMode(localStorage.getItem("chatMode") || "normal");
+    S.chatMode = localStorage.getItem("chatMode") || "normal";
+    await renderModeSwitch();
     $("#input").addEventListener("keydown", e => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
       // Tab on an empty box = "keep going" — continue a build/agent task without retyping.

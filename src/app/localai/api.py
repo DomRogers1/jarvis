@@ -296,9 +296,55 @@ class Api:
         return self._store.messages(chat_id)
 
     def set_chat_mode(self, chat_id: str, mode: str):
-        """Remember a chat's last-used mode (normal / shannon / rea)."""
+        """Remember a chat's last-used mode (normal / shannon / rea / persona:<id>)."""
         self._store.set_chat_mode(chat_id, mode)
         return True
+
+    # --- personas (custom chat modes) -------------------------------------
+    def _personas(self) -> list:
+        return self._settings.get("personas", "items", []) or []
+
+    def _resolve_persona(self, mode: str):
+        """Return the persona dict for a 'persona:<id>' mode, else None."""
+        if not mode or not str(mode).startswith("persona:"):
+            return None
+        pid = str(mode).split(":", 1)[1]
+        return next((p for p in self._personas() if p.get("id") == pid), None)
+
+    def personas_list(self):
+        return self._personas()
+
+    def persona_save(self, persona: dict):
+        """Create or update a persona (upsert by id). Returns the stored record."""
+        persona = dict(persona or {})
+        name = (persona.get("name") or "").strip()
+        if not name:
+            return {"ok": False, "error": "A name is required."}
+        temp = persona.get("temperature")
+        try:
+            temp = None if temp in (None, "", "auto") else max(0.0, min(2.0, float(temp)))
+        except (TypeError, ValueError):
+            temp = None
+        rec = {
+            "id": (persona.get("id") or "").strip() or uuid.uuid4().hex[:8],
+            "name": name[:40],
+            "system": (persona.get("system") or "").strip(),
+            "model": (persona.get("model") or "").strip(),
+            "temperature": temp,
+        }
+        items = [dict(p) for p in self._personas()]
+        i = next((k for k, p in enumerate(items) if p.get("id") == rec["id"]), -1)
+        if i >= 0:
+            items[i] = rec
+        else:
+            items.append(rec)
+        self._settings.update("personas", {"items": items})
+        return {"ok": True, "persona": rec}
+
+    def persona_delete(self, pid: str):
+        items = [p for p in self._personas() if p.get("id") != pid]
+        self._settings.update("personas", {"items": items})
+        return {"ok": True}
 
     # --- memory -----------------------------------------------------------
     def memory_list(self):
@@ -985,6 +1031,11 @@ class Api:
             self._start_agent(chat_id, model_choice, auto=False)
             return {"ok": True}
         self._forced_tool = None
+        if str(mode).startswith("persona:"):
+            # A persona is a normal chat with a custom system prompt / model / temperature
+            # (applied in _generate from the chat's stored mode); never an agent run.
+            self._start_generation(chat_id, model_choice)
+            return {"ok": True}
         agent_on = self._settings.get("agent", "enabled", False)
         # Run as an agent task when the wrench is on, or when the agent is enabled
         # and the message clearly asks Jarvis to act on this PC (build/install/files).
@@ -1333,18 +1384,25 @@ class Api:
                 models = self._models()
                 if not models:
                     raise ServerError("No models found. Open Settings > Models and add a folder.")
+                chat_mode = (self._store.get_chat(chat_id) or {}).get("mode", "normal")
+                persona = self._resolve_persona(chat_mode)
                 if model_choice in (None, "", "auto"):
-                    decision = router.decide(last_user, models, self._server.model_id)
-                    meta["routed"] = True
-                    meta["route_reason"] = decision["reason"]
-                    meta["route_category"] = decision["category"]
-                    model_id = decision["model_id"]
+                    if persona and persona.get("model") and self._model(persona["model"]):
+                        model_id = persona["model"]          # persona pins its own model
+                    else:
+                        decision = router.decide(last_user, models, self._server.model_id)
+                        meta["routed"] = True
+                        meta["route_reason"] = decision["reason"]
+                        meta["route_category"] = decision["category"]
+                        model_id = decision["model_id"]
                 else:
                     model_id = model_choice
                 m = self._model(model_id)
                 if not m:
                     raise ServerError(f"Model '{model_id}' not found")
                 meta.update(model_id=model_id, model_name=m["display_name"])
+                if persona:
+                    meta["persona"] = persona.get("name")
                 self._emit("gen_start", chat_id=chat_id, meta=meta)
                 if self._applinks:
                     self._applinks.update_presence("Chatting", f"with {m['display_name']}")
@@ -1353,8 +1411,12 @@ class Api:
                 self._ensure_loaded(model_id)
 
                 prof = m["profile"]
+                if persona and persona.get("temperature") is not None:
+                    prof = {**prof, "temperature": float(persona["temperature"])}
+                persona_sys = persona.get("system", "") if persona else ""
                 msgs = self._build_messages(
-                    [self._persona_prompt(), prof.get("system_prompt"), self._memory_system_prompt()],
+                    [self._persona_prompt(), persona_sys, prof.get("system_prompt"),
+                     self._memory_system_prompt()],
                     history, ctx_future.result())
                 if image:
                     for mm in reversed(msgs):

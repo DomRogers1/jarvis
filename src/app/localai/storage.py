@@ -112,7 +112,7 @@ class Store:
 
     def set_chat_mode(self, chat_id: str, mode: str) -> None:
         mode = (mode or "normal").lower()
-        if mode not in ("normal", "shannon", "rea"):
+        if mode not in ("normal", "shannon", "rea") and not mode.startswith("persona:"):
             mode = "normal"
         self._q("UPDATE chats SET mode=? WHERE id=?", (mode, chat_id))
 

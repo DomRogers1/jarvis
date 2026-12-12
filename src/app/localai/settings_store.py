@@ -35,6 +35,9 @@ DEFAULTS = {
         "reminders": [], "health_alerts": False, "health_speak": True,
         "health": {"gpu_temp_c": 85, "vram_pct": 96, "ram_pct": 92, "disk_free_gb": 10},
     },
+    # User-defined chat personas shown in the mode switcher. Each item:
+    # {id, name, system, model ("" = auto/route), temperature (None = model default)}.
+    "personas": {"items": []},
     "clipboard": {"enabled": True, "max_items": 200},
     "voice_out": {"enabled": False, "voice": None, "speed": 1.0, "final_only": True},
     "voice_in": {"enabled": False, "wake_enabled": True, "wake_word": "hey_jarvis",

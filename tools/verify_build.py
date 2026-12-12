@@ -127,6 +127,12 @@ checks = {
                                                and has_text("index.html", "mode-switch")
                                                and has_text("app.js", "chooseMode", "chatMode")
                                                and has_text("app.css", "mode-switch"),
+    "42 custom personas (chat modes)": V("localai.api", "persona_save", "persona_delete",
+                                         "_resolve_persona", "personas_list")
+                                       and V("localai.settings_store", "personas")
+                                       and has_text("sections/personas.js", "persona_save")
+                                       and has_text("index.html", "sections/personas.js")
+                                       and has_text("app.js", "renderModeSwitch", "persona:"),
     "34 JARVIS persona + boot greeting":     V("localai.assistant", "AssistantHub", "persona_prompt", "greeting")
                                              and V("localai.api", "_persona_prompt", "assistant_status")
                                              and has_text("sections/assistant.js", "persona_enabled")

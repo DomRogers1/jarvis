@@ -362,12 +362,19 @@ class Api:
                     ".idea", ".vscode", "engine", ".mypy_cache", ".pytest_cache", "target",
                     ".next", "out", "bin", "obj", ".gradle"}
 
-    def _project_context(self, chat_id: str) -> str:
+    def _project_context(self, folder: str) -> str:
         """A compact description of a chat's pinned folder (path + file tree + README
-        head) so the model knows the project without the user re-explaining it."""
-        folder = (self._store.get_chat(chat_id) or {}).get("folder") or ""
+        head) so the model knows the project without the user re-explaining it.
+        Cached briefly so a pinned chat doesn't re-walk the disk on every message."""
         if not folder or not os.path.isdir(folder):
             return ""
+        cache = getattr(self, "_proj_cache", None)
+        if cache is None:
+            cache = self._proj_cache = {}
+        now = time.time()
+        hit = cache.get(folder)
+        if hit and hit[0] > now:
+            return hit[1]
         lines, count, LIMIT = [], 0, 200
         for dirpath, dirnames, filenames in os.walk(folder):
             dirnames[:] = sorted(d for d in dirnames
@@ -395,7 +402,9 @@ class Api:
                 if txt:
                     parts.append("Project README (truncated):\n" + txt)
                 break
-        return "\n\n".join(parts)
+        text = "\n\n".join(parts)
+        cache[folder] = (now + 30, text)   # 30s TTL
+        return text
 
     # --- memory -----------------------------------------------------------
     def memory_list(self):
@@ -893,15 +902,12 @@ class Api:
         return self._index.status() if self._index else {"indexed": 0, "building": False, "folders": []}
 
     # --- chat with your files (RAG over the local file index) -------------
-    def _rag_context(self, chat_id: str, query: str) -> str:
+    def _rag_context(self, folder: str, query: str) -> str:
         """Relevant passages from the user's indexed files, as grounding for an answer.
         Enabled by Settings > File Search; scoped to the chat's pinned folder if set."""
         if not self._index or not self._settings.get("search", "answer_from_files", False):
             return ""
-        folders = None
-        pinned = (self._store.get_chat(chat_id) or {}).get("folder") or ""
-        if pinned:
-            folders = [pinned]
+        folders = [folder] if folder else None
         try:
             passages = self._index.retrieve(query or "", k=5, max_chars=4000, folders=folders)
         except Exception:
@@ -1322,7 +1328,7 @@ class Api:
                         "it passes — it will be run to check you before the task is accepted.")
                 msgs = self._build_messages(
                     [agent.system_prompt(allowed), self._memory_system_prompt(),
-                     self._project_context(chat_id), goal_part, auto_part, verify_part],
+                     self._project_context(pinned), goal_part, auto_part, verify_part],
                     history, turn_ctx)
 
                 max_steps = int(self._settings.get("agent", "max_steps", 20) or 20)
@@ -1506,7 +1512,9 @@ class Api:
                 models = self._models()
                 if not models:
                     raise ServerError("No models found. Open Settings > Models and add a folder.")
-                chat_mode = (self._store.get_chat(chat_id) or {}).get("mode", "normal")
+                chat = self._store.get_chat(chat_id) or {}
+                chat_mode = chat.get("mode", "normal")
+                folder = chat.get("folder") or ""
                 persona = self._resolve_persona(chat_mode)
                 if model_choice in (None, "", "auto"):
                     if persona and persona.get("model") and self._model(persona["model"]):
@@ -1538,8 +1546,8 @@ class Api:
                 persona_sys = persona.get("system", "") if persona else ""
                 msgs = self._build_messages(
                     [self._persona_prompt(), persona_sys, prof.get("system_prompt"),
-                     self._memory_system_prompt(), self._project_context(chat_id),
-                     self._rag_context(chat_id, last_user)],
+                     self._memory_system_prompt(), self._project_context(folder),
+                     self._rag_context(folder, last_user)],
                     history, ctx_future.result())
                 if image:
                     for mm in reversed(msgs):

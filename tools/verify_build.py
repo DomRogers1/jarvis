@@ -144,6 +144,10 @@ checks = {
                                 and has_text("index.html", "call-btn")
                                 and has_text("app.js", "toggleHandsFree", "voice_conversation")
                                 and has_text("app.css", "call-btn"),
+    "45 chat with your files (RAG)": V("localai.api", "_rag_context", "rag_retrieve")
+                                     and V("localai.file_search", "retrieve", "_best_window")
+                                     and V("localai.settings_store", "answer_from_files")
+                                     and has_text("sections/search.js", "answer_from_files"),
     "34 JARVIS persona + boot greeting":     V("localai.assistant", "AssistantHub", "persona_prompt", "greeting")
                                              and V("localai.api", "_persona_prompt", "assistant_status")
                                              and has_text("sections/assistant.js", "persona_enabled")

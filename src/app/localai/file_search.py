@@ -6,6 +6,7 @@ relevance ranking and highlighted snippets. Everything is local — no embedding
 service, no cloud, no network. The porter stemmer gives rough semantic matching
 (e.g. "running" matches "run").
 """
+import os
 import re
 import sqlite3
 import threading
@@ -127,3 +128,53 @@ class FileIndex:
         except sqlite3.OperationalError:
             return []
         return [{"path": r[0], "name": r[1], "snippet": r[2], "score": round(-r[3], 3)} for r in rows]
+
+    # -- retrieval for RAG ("chat with your files") ----------------------
+    @staticmethod
+    def _best_window(body: str, terms: list[str], width: int = 900) -> str:
+        """The ~width-char slice of a file centred on the earliest query-term hit, so a
+        retrieved passage is big enough to ground an answer (snippet() caps at 64 tokens)."""
+        if not body:
+            return ""
+        low = body.lower()
+        pos = -1
+        for t in terms:
+            i = low.find(t.lower())
+            if i != -1 and (pos == -1 or i < pos):
+                pos = i
+        if pos == -1:
+            pos = 0
+        start = max(0, pos - 200)
+        return body[start:start + width].strip()
+
+    def retrieve(self, query: str, k: int = 5, max_chars: int = 4000,
+                 folders=None) -> list[dict]:
+        """Top passages from the indexed files for a question, BM25-ranked. Optionally
+        restrict to files under `folders` (e.g. a chat's pinned folder)."""
+        match = self._to_match(query)
+        if not match:
+            return []
+        terms = [t.strip('"') for t in match.split(" OR ") if t.strip('"')]
+        norm = None
+        if folders:
+            norm = [os.path.normcase(os.path.abspath(f)) for f in folders if f]
+        try:
+            with self._lock:
+                rows = self._db.execute(
+                    "SELECT path, name, body, bm25(files, 1.0, 4.0, 1.0) AS score "
+                    "FROM files WHERE files MATCH ? ORDER BY score LIMIT ?",
+                    (match, int(k) * 4)).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        out, total = [], 0
+        for path, name, body, score in rows:
+            if norm and not any(os.path.normcase(path).startswith(f) for f in norm):
+                continue
+            win = self._best_window(body, terms)
+            if not win:
+                continue
+            out.append({"path": path, "name": name, "text": win, "score": round(-score, 3)})
+            total += len(win)
+            if len(out) >= k or total >= max_chars:
+                break
+        return out

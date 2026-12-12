@@ -88,6 +88,9 @@ DEFAULTS = {
     "search": {
         "folders": [],          # folders to index for natural-language file search
         "max_file_kb": 512,     # skip text files larger than this
+        # When on, normal chat retrieves relevant passages from the indexed files and
+        # feeds them to the model so it can answer from your documents ("chat with files").
+        "answer_from_files": False,
     },
     "vision": {
         "enabled": False,

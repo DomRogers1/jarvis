@@ -892,6 +892,42 @@ class Api:
     def file_index_status(self):
         return self._index.status() if self._index else {"indexed": 0, "building": False, "folders": []}
 
+    # --- chat with your files (RAG over the local file index) -------------
+    def _rag_context(self, chat_id: str, query: str) -> str:
+        """Relevant passages from the user's indexed files, as grounding for an answer.
+        Enabled by Settings > File Search; scoped to the chat's pinned folder if set."""
+        if not self._index or not self._settings.get("search", "answer_from_files", False):
+            return ""
+        folders = None
+        pinned = (self._store.get_chat(chat_id) or {}).get("folder") or ""
+        if pinned:
+            folders = [pinned]
+        try:
+            passages = self._index.retrieve(query or "", k=5, max_chars=4000, folders=folders)
+        except Exception:
+            return ""
+        if not passages:
+            return ""
+        blocks = [f"[{p['name']}] ({p['path']})\n{p['text']}" for p in passages]
+        return ("Excerpts from the user's own files that may be relevant. Use them to answer "
+                "when they apply, and cite the file name(s) you drew on. If they don't contain "
+                "the answer, say so and answer from your own knowledge.\n\n"
+                + "\n\n---\n\n".join(blocks))
+
+    def rag_retrieve(self, query: str, chat_id: str = None):
+        """Expose the passages that would ground an answer (for a sources view / debugging)."""
+        if not self._index:
+            return []
+        folders = None
+        if chat_id:
+            pinned = (self._store.get_chat(chat_id) or {}).get("folder") or ""
+            if pinned:
+                folders = [pinned]
+        try:
+            return self._index.retrieve(query or "", k=5, max_chars=4000, folders=folders)
+        except Exception:
+            return []
+
     def file_index_rebuild(self):
         if not self._index or self._index.status().get("building"):
             return False
@@ -1502,7 +1538,8 @@ class Api:
                 persona_sys = persona.get("system", "") if persona else ""
                 msgs = self._build_messages(
                     [self._persona_prompt(), persona_sys, prof.get("system_prompt"),
-                     self._memory_system_prompt(), self._project_context(chat_id)],
+                     self._memory_system_prompt(), self._project_context(chat_id),
+                     self._rag_context(chat_id, last_user)],
                     history, ctx_future.result())
                 if image:
                     for mm in reversed(msgs):

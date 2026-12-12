@@ -3,7 +3,7 @@ SettingsRegistry.register({
   title: "File Search",
   order: 58,
   async render(root, ctx) {
-    const { el, group, row, range } = UI;
+    const { el, group, row, range, toggle } = UI;
     const cfg = ctx.state.settings.search || {};
     const folders = [...(cfg.folders || [])];
 
@@ -81,6 +81,15 @@ SettingsRegistry.register({
           "Text files larger than this are skipped.")),
       group("Index",
         el("div", { style: "display:flex;gap:10px;align-items:center" }, rebuildBtn, statusLine)),
+      group("Chat with your files",
+        row("Answer questions from these files",
+          toggle(cfg.answer_from_files === true, async on => {
+            await ctx.api.update_settings("search", { answer_from_files: on });
+            ctx.toast(on ? "Jarvis will answer from your indexed files" : "Off");
+          }),
+          "When on, a normal chat pulls the most relevant passages from your indexed files " +
+          "and uses them to answer, citing the files. If a chat has a pinned folder, only that " +
+          "folder's files are used. Build the index above first.")),
     );
     refreshStatus();
   },

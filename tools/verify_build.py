@@ -120,6 +120,8 @@ checks = {
     "32 remote access: test-connection":     V("localai.remote", "diagnose") and V("localai.api", "remote_diagnose")
                                              and has_text("sections/remote.js", "remote_diagnose"),
     "33 remote access: phone PWA + alerts":  V("localai.remote", "_APP_ICON", "_ICON_SVG_SRC", "_PAGE_SRC"),
+    "40 remote access: auto-rebind to Tailscale": V("localai.remote", "_bind", "_stop_server",
+                                                     "_monitor_loop", "_start_monitor"),
     "34 JARVIS persona + boot greeting":     V("localai.assistant", "AssistantHub", "persona_prompt", "greeting")
                                              and V("localai.api", "_persona_prompt", "assistant_status")
                                              and has_text("sections/assistant.js", "persona_enabled")

@@ -121,6 +121,8 @@ class RemoteHub:
         self._fails: dict[str, list] = {}         # ip -> [count, blocked_until]
         self._last_seen = 0.0                      # last authenticated request time
         self._keepawake = _KeepAwake()
+        self._monitor: threading.Thread | None = None
+        self._mon_stop = threading.Event()
 
     # --- event stream -------------------------------------------------
     def publish(self, event: dict):
@@ -186,7 +188,20 @@ class RemoteHub:
         }
 
     def start(self) -> dict:
-        self.stop()
+        self._bind()
+        self._apply_keepawake()
+        self._start_monitor()
+        return self.status()
+
+    def _bind(self):
+        """(Re)create the HTTP server on the address for the current bind mode.
+
+        Safe to call repeatedly: it tears down any existing server first. Kept
+        separate from start() so the rebind monitor can switch addresses (e.g.
+        when Tailscale finishes connecting after launch) without disturbing the
+        monitor thread or the keep-awake state.
+        """
+        self._stop_server()
         s = self._api._settings
         if not s.get("remote", "token", ""):
             s.update("remote", {"token": secrets.token_urlsafe(24)})
@@ -202,10 +217,8 @@ class RemoteHub:
         self._thread = threading.Thread(target=httpd.serve_forever,
                                         name="remote-http", daemon=True)
         self._thread.start()
-        self._apply_keepawake()
-        return self.status()
 
-    def stop(self):
+    def _stop_server(self):
         if self._server is not None:
             try:
                 self._server.shutdown()
@@ -214,7 +227,38 @@ class RemoteHub:
                 pass
             self._server = None
             self._thread = None
+
+    def stop(self):
+        self._mon_stop.set()
+        self._stop_server()
         self._keepawake.set(False)
+
+    # --- rebind monitor ----------------------------------------------
+    def _start_monitor(self):
+        if self._monitor and self._monitor.is_alive():
+            return
+        self._mon_stop.clear()
+        self._monitor = threading.Thread(target=self._monitor_loop,
+                                         name="remote-monitor", daemon=True)
+        self._monitor.start()
+
+    def _monitor_loop(self):
+        # Tailscale often finishes connecting AFTER the app launches, so the
+        # server can start bound to 127.0.0.1 (unreachable from the phone) and
+        # stay there. Watch for the Tailscale address appearing (or changing)
+        # and rebind to it automatically, so the remote link works without the
+        # user toggling anything.
+        while not self._mon_stop.wait(20):
+            try:
+                if self._server is None:
+                    continue
+                if self._api._settings.get("remote", "bind", "tailscale") != "tailscale":
+                    continue
+                ts = tailscale_ip()
+                if ts and ts != self._bind_host:
+                    self._bind()
+            except Exception:
+                pass
 
     # --- keep-awake ---------------------------------------------------
     def _apply_keepawake(self):

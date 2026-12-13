@@ -177,13 +177,16 @@ PRESETS = [
     # the SSD), and use the built-in MTP head for speculative decoding.
     # Placement is set by hand: the -ot flag below makes llama.cpp's --fit give up, and
     # then the whole model lands on the GPU and spills into shared RAM (14.7 tok/s).
-    # Expert weights of 15 layers in RAM measured 56.7 tok/s at 32K with ~1 GB VRAM spare
-    # (14 layers: 58.5 tok/s but only ~0.6 GB spare; 12 layers spills again).
+    # n_cpu_moe = MoE layers whose experts live in RAM (higher = less VRAM used).
+    # Fresh 32K sweep (2026-12-13, best-of-2 at the real profile, MTP on):
+    #   15=51.3  14=57.7  13=56.0  12=49.2 tok/s; 11 spills to ~20.
+    # Picked 14: fastest (+12.5% vs 15) and still ~0.9 GB VRAM spare -- the most
+    # experts on GPU while staying clear of the spill cliff (which hits at 11).
     # Threads = physical cores (the default): 8 vs llama.cpp's 16 measured prompt reading
     # 340 -> 731 tok/s and generation 41 -> 48 tok/s on a 5K-token prompt (2026-12-06).
     ("qwen4-35b-a3b", {"display_name": "Qwen4 35B-A3B", "tags": ["coding", "general"],
                        "temperature": 1.0, "top_p": 0.95, "ctx": 32768,
-                       "kv_cache_type": "q8_0", "n_gpu_layers": 999, "n_cpu_moe": 15,
+                       "kv_cache_type": "q8_0", "n_gpu_layers": 999, "n_cpu_moe": 14,
                        "extra_args": "--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU "
                                      "--top-k 20 --min-p 0.0 --spec-type draft-mtp --spec-draft-n-max 2"}),
     ("devstral", {"display_name": "Devstral Small 2 24B", "tags": ["coding"],

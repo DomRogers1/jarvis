@@ -18,6 +18,24 @@ from pathlib import Path
 
 from . import paths
 
+# Built-in "Coder" persona shipped with the app: pins the Qwen4 MoE model, uses a low
+# temperature for reliable code, and a coding-focused system prompt. Only runtime behaviour
+# (model choice, temperature, system prompt) — never touches model weights/abliteration.
+_BUILTIN_CODER = {
+    "id": "coder",
+    "name": "Coder",
+    "system": (
+        "You are an expert software engineer. Produce correct, idiomatic, production-quality code.\n"
+        "- Briefly state key assumptions, then give complete, runnable code — no placeholders or omitted logic unless asked.\n"
+        "- Follow the conventions of the language and any existing code; keep solutions clear and minimal.\n"
+        "- Handle edge cases, errors and obvious security issues.\n"
+        "- Explain non-obvious decisions concisely; keep prose tight.\n"
+        "- If the request is ambiguous, make a sensible choice and note it rather than stalling."
+    ),
+    "model": "Qwen4-35B-A3B-abliterated-Mix-31G",
+    "temperature": 0.2,
+}
+
 DEFAULTS = {
     "general": {"server_port": 8765, "theme": "dark", "idle_unload_min": 10},
     "models": {
@@ -35,9 +53,9 @@ DEFAULTS = {
         "reminders": [], "health_alerts": False, "health_speak": True,
         "health": {"gpu_temp_c": 85, "vram_pct": 96, "ram_pct": 92, "disk_free_gb": 10},
     },
-    # User-defined chat personas shown in the mode switcher. Each item:
-    # {id, name, system, model ("" = auto/route), temperature (None = model default)}.
-    "personas": {"items": []},
+    # Chat personas shown in the mode switcher. Ships with a built-in "Coder"; users can
+    # add their own. Each item: {id, name, system, model ("" = auto/route), temperature}.
+    "personas": {"items": [_BUILTIN_CODER]},
     "clipboard": {"enabled": True, "max_items": 200},
     "voice_out": {"enabled": False, "voice": None, "speed": 1.0, "final_only": True},
     "voice_in": {"enabled": False, "wake_enabled": True, "wake_word": "hey_jarvis",

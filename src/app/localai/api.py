@@ -1019,6 +1019,9 @@ class Api:
     def sec_public_ip(self):
         return security.public_ip()
 
+    def sec_connections(self, kind="established"):
+        return security.connections(kind)
+
     def sec_extract_ips(self, text):
         return security.extract_ips(text)
 

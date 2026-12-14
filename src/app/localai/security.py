@@ -795,6 +795,38 @@ def public_ip() -> dict:
                note="your external IP as seen from the internet (sent an outbound request)")
 
 
+def connections(kind: str = "established") -> dict:
+    """List YOUR OWN machine's active TCP connections (netstat-style) and the
+    process behind each — which remote hosts your software is talking to. Read-only,
+    your data only. NOTE: voice/VoIP uses UDP, which is connectionless, so the OS
+    does not record the remote peer — a call's audio peer will NOT appear here; that
+    needs a packet capture (e.g. Wireshark). See the 'voip-webrtc' cheat-sheet."""
+    ps = (
+        "Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | "
+        "ForEach-Object { $p=(Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName; "
+        "[PSCustomObject]@{laddr=$_.LocalAddress;lport=$_.LocalPort;raddr=$_.RemoteAddress;rport=$_.RemotePort;proc=$p} } | "
+        "ConvertTo-Json -Compress"
+    )
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                             capture_output=True, text=True, timeout=10, creationflags=0x08000000)
+        data = json.loads(out.stdout or "[]")
+        if isinstance(data, dict):
+            data = [data]
+    except Exception as e:
+        return _err(e)
+    conns = []
+    for d in data:
+        raddr = (d.get("raddr") or "").split("%")[0]
+        if raddr.startswith("127.") or raddr in ("::1", "0.0.0.0", "::", ""):
+            continue
+        conns.append({"process": d.get("proc") or "?", "remote_ip": raddr,
+                      "remote_port": d.get("rport"), "local_port": d.get("lport")})
+    conns.sort(key=lambda c: ((c["process"] or "").lower(), c["remote_ip"]))
+    return _ok(count=len(conns), connections=conns,
+               note="established TCP only — UDP voice peers are not OS-tracked; use a packet capture to see those")
+
+
 def extract_ips(text: str) -> dict:
     """Pull every IPv4, IPv6 and CIDR out of pasted text (nmap output, logs, a
     scope list). De-duplicated and validated."""
@@ -969,6 +1001,42 @@ _CHEATS = {
         "# AlwaysInstallElevated:\n"
         "reg query HKCU\\SOFTWARE\\Policies\\Microsoft\\Windows\\Installer /v AlwaysInstallElevated\n"
         "# upload & run: winPEAS.exe, PowerUp.ps1\n"
+    ),
+    "voip-webrtc": (
+        "# How voice / VoIP & WebRTC calls connect -- and IP privacy\n"
+        "\n"
+        "Signalling vs media: an app first exchanges setup info through a server\n"
+        "(who is calling, codecs, ICE candidates), then media (audio) flows either\n"
+        "peer-to-peer or through a relay.\n"
+        "\n"
+        "ICE / STUN / TURN:\n"
+        " - STUN: a peer asks a STUN server 'what is my public IP:port?' so two\n"
+        "   peers behind NAT can try to talk directly (P2P). This is where a public\n"
+        "   IP can be exposed to the OTHER peer in a pure P2P call.\n"
+        " - TURN: a relay server in the middle. Media goes client->TURN->client, so\n"
+        "   neither peer ever sees the other's real IP (costs the provider bandwidth).\n"
+        "\n"
+        "Discord and most modern chat apps: voice is NOT peer-to-peer -- it is\n"
+        "relayed through their own voice servers (TURN-like). So other users CANNOT\n"
+        "see your IP and you CANNOT see theirs. 'Discord IP resolver/puller' tools do\n"
+        "not work on current Discord; they are overwhelmingly scams, malware or token\n"
+        "stealers. Grabbing another person's IP without consent is doxxing and is out\n"
+        "of scope for authorised testing.\n"
+        "\n"
+        "Browser WebRTC leak (a different issue): a web page using WebRTC can learn\n"
+        "your LOCAL (and sometimes public) IP via ICE, even behind some VPNs. Test at\n"
+        "browserleaks.com/webrtc; mitigate with a VPN that blocks it or by disabling\n"
+        "WebRTC.\n"
+        "\n"
+        "Learn it legitimately (your own endpoints, with consent):\n"
+        " - Packet-capture YOUR OWN traffic: Wireshark filter 'stun || turn', or\n"
+        "   watch udp during a call, to see ICE negotiation and media on your machine.\n"
+        " - Stand up your own TURN server (coturn) + a WebRTC demo page and compare\n"
+        "   candidates with vs without TURN.\n"
+        " - Use chrome://webrtc-internals to inspect a call you are part of.\n"
+        "\n"
+        "Defensive takeaways: use a VPN for P2P apps/games, prefer apps that relay\n"
+        "media, run a WebRTC leak test, and never trust an 'IP puller' download.\n"
     ),
 }
 

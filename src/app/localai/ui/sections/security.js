@@ -90,7 +90,8 @@ SettingsRegistry.register({
       "Rail fence": { what: "The rail-fence (zig-zag) transposition cipher.", how: "Enter the text and number of rails, choose encrypt/decrypt, click Run." },
       "Reverse-shell generator": { what: "Builds reverse-shell one-liners (bash, python, nc, PowerShell, etc.) for your LHOST/LPORT.", how: "Set LHOST and LPORT, pick the shell type, copy the line — start your listener first." },
       "Payload library": { what: "Ready-made payloads for SQLi, XSS, LFI, SSTI, cmdi, SSRF, open-redirect and XXE.", how: "Pick a category and copy a payload to try against an authorised target." },
-      "Cheat-sheets": { what: "Quick references: TTY upgrade, Linux and Windows priv-esc checks.", how: "Pick a sheet to view it." },
+      "Cheat-sheets": { what: "Quick references: TTY shell upgrade, Linux/Windows priv-esc checks, and how VoIP/WebRTC calls connect (STUN/TURN & IP privacy, incl. why Discord IP 'pullers' don't work).", how: "Pick a sheet and click Show." },
+      "My live connections": { what: "Lists your OWN machine's active (established) TCP connections and the process behind each — like netstat. Your data only, nobody else's.", how: "Click Show connections. Note: voice/VoIP runs over UDP, which the OS doesn't track per-peer, so a call's audio peer won't appear here — that needs a packet capture (Wireshark). See the voip-webrtc cheat-sheet." },
       "Hash cracker": { what: "Dictionary-cracks a hash against a wordlist.", how: "Paste the hash, pick the algorithm, give an optional wordlist file, click Crack." },
       "JWT secret cracker": { what: "Brute-forces the HMAC secret of an HS256/384/512 JWT.", how: "Paste the token and an optional wordlist, click Crack." },
       "RSA CTF helper": { what: "Recovers an RSA private key or decrypts for weak keys (small factors, Pollard rho, Wiener).", how: "Paste n and e (and c to decrypt), click Run. Works only on weak/CTF keys." },
@@ -382,6 +383,14 @@ SettingsRegistry.register({
         line(mi, btn("Pull my IPs", run(miOut, () => api.sec_my_ip(mi.value), myIpFmt)),
           btn("Pull external IP ⚠ online", run(miOut, () => api.sec_public_ip(), pubIpFmt))), miOut));
 
+      // My live connections (own machine, read-only)
+      const cnOut = outBox();
+      const cnFmt = (b, r) => { if (r.ok === false) return show(b, "⚠ " + r.error);
+        const rows = (r.connections || []).map(c => "  " + String(c.process || "?").padEnd(18) + " → " + c.remote_ip + ":" + c.remote_port).join("\n");
+        show(b, "Your machine's established connections (" + r.count + "):\n\n" + (rows || "  (none)") + "\n\n" + (r.note || "")); };
+      pRecon.append(card("My live connections", "Which remote hosts your own machine is talking to right now (netstat-style). Your data only.",
+        line(btn("Show connections", run(cnOut, () => api.sec_connections(), cnFmt))), cnOut));
+
       // Extract IPs from text
       const ex = ta("Paste nmap output, logs, a scope list…", 3); const exOut = outBox();
       const exFmt = (b, r) => { if (r.ok === false) return show(b, "⚠ " + r.error);
@@ -481,8 +490,8 @@ SettingsRegistry.register({
         line(el("label", { text: "Category" }), pc, btn("Show", run(pcOut, () => api.sec_payloads(pc.value),
           (b, r) => r.ok === false ? show(b, "⚠ " + r.error) : show(b, (r.payloads || []).join("\n"))))), pcOut));
 
-      const cs = sel(["tty", "privesc-linux", "privesc-windows"]); const csOut = outBox();
-      pPayloads.append(card("Cheat-sheets", "Shell upgrade (TTY) and privilege-escalation quick checks.",
+      const cs = sel(["tty", "privesc-linux", "privesc-windows", "voip-webrtc"]); const csOut = outBox();
+      pPayloads.append(card("Cheat-sheets", "Shell upgrade (TTY), priv-esc checks, and how VoIP/WebRTC calls connect.",
         line(cs, btn("Show", run(csOut, () => api.sec_cheatsheet(cs.value),
           (b, r) => r.ok === false ? show(b, "⚠ " + r.error) : show(b, r.text)))), csOut));
     }

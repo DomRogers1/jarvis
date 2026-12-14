@@ -1145,6 +1145,27 @@ class Api:
     def sec_redirect(self, url, param):
         return security.redirect_test(url, param)
 
+    def sec_xss(self, url, param, method="GET"):
+        return security.xss_test(url, param, method)
+
+    def sec_lfi(self, url, param, method="GET"):
+        return security.lfi_test(url, param, method)
+
+    def sec_ssti(self, url, param, method="GET"):
+        return security.ssti_test(url, param, method)
+
+    def sec_cmdi(self, url, param, method="GET"):
+        return security.cmdi_test(url, param, method)
+
+    def sec_bypass403(self, url):
+        return security.bypass_403(url)
+
+    def sec_param_miner(self, url, method="GET", wordlist_path=""):
+        return security.param_miner(url, method, wordlist_path)
+
+    def sec_csrf(self, url):
+        return security.csrf_check(url)
+
     # Pack 7 — service enumeration
     def sec_tls_scan(self, host, port=443):
         return security.tls_scan(host, port)

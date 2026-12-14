@@ -115,6 +115,13 @@ SettingsRegistry.register({
       "FUZZ fuzzer (ffuf-lite)": { what: "Replaces the word FUZZ in a URL (or header) with each wordlist entry and filters by status code.", how: "Put FUZZ in the URL (or a 'Host: FUZZ.target.com' header for vhosts), set an optional wordlist and hide/match status, click Fuzz." },
       "SQLi tester": { what: "Fires error-, boolean- and time-based probes at one parameter and reports SQLi indicators.", how: "Enter the URL, the parameter name and method, click Test. Always verify a hit manually." },
       "Open-redirect tester": { what: "Injects redirect payloads into a parameter and watches the Location header.", how: "Enter the URL and the redirect parameter (e.g. url, next, redirect), click Test." },
+      "XSS tester (reflected)": { what: "Injects a unique marker with HTML special characters into a parameter and checks whether it reflects back unencoded (reflected XSS).", how: "Enter the URL, the parameter and the method, click Test. A 'reflected raw' hit means verify it in a browser." },
+      "LFI / path-traversal tester": { what: "Injects directory-traversal payloads into a parameter and flags leaked system files (/etc/passwd, win.ini) or php://filter source leaks.", how: "Enter the URL, the parameter and the method, click Test." },
+      "SSTI tester": { what: "Injects template-engine maths (e.g. {{1337*1337}}) and detects if the server evaluates it — server-side template injection, often a path to RCE.", how: "Enter the URL, the parameter and the method, click Test; the reported engine tells you which RCE payloads to try next." },
+      "Command-injection tester": { what: "Probes a parameter for OS command injection — first output-based (echoes a random token) then time-based (a 5s sleep).", how: "Enter the URL, the parameter and the method, click Test. Verify any hit manually." },
+      "403 bypass tester": { what: "Tries the classic access-control bypasses on a forbidden URL — path tweaks (trailing slash, %2e, ..;/, case) and spoofed headers (X-Original-URL, X-Forwarded-For). Read-only GETs only.", how: "Paste the 403/401 URL and click Test; any variant returning <400 is a candidate bypass." },
+      "Parameter miner": { what: "Finds hidden GET/POST parameters a page secretly accepts (Arjun-lite), by fuzzing parameter names and flagging ones that reflect their value or change the response.", how: "Enter the URL and method, give an optional param-name wordlist, click Mine." },
+      "CSRF / form checker": { what: "Pulls every form from a page and flags POST forms with no anti-CSRF token, plus cookies set without SameSite.", how: "Enter the URL of a page that has a form and click Check." },
       "Pwned password (HIBP, no key)": { what: "Checks a password against Have I Been Pwned using k-anonymity — only the first 5 chars of its SHA-1 ever leave your PC. Online.", how: "Type the password and click Check." },
       "Shodan host lookup": { what: "Shows the open ports and services Shodan has seen for an IP. Online; your key is used per-call and never stored.", how: "Enter the IP and your Shodan API key, click Lookup." },
       "VirusTotal lookup": { what: "Reputation of a file hash, domain or IP. Online; your key is used per-call and never stored.", how: "Enter the indicator and your VirusTotal API key, click Lookup." },
@@ -666,6 +673,47 @@ SettingsRegistry.register({
       const rdfmt = (b, r) => r.ok === false ? show(b, "⚠ " + r.error) : show(b, (r.vulnerable ? "VULNERABLE\n" : "") + r.note + "\n\n" + (r.hits || []).map(h => "  [" + h.status + "] " + h.payload + " → " + h.location).join("\n"));
       pAttack.append(card("Open-redirect tester", "Inject redirect payloads into a parameter and watch the Location header.",
         line(rdu, rdp, btn("Test", run(rdOut, () => api.sec_redirect(rdu.value, rdp.value), rdfmt))), rdOut));
+
+      // --- injection tester suite (shared formatter) ---
+      const injFmt = (b, r) => { if (r.ok === false) return show(b, "⚠ " + r.error);
+        show(b, r.verdict + "\n\n" + (r.findings || []).map(f => " • " + (f.engine ? "[" + f.engine + "] " : "") + (f.type ? "[" + f.type + "] " : "") + f.payload + "  →  " + f.signal).join("\n")); };
+
+      const xu = ti("http://target/page"); const xp = ti("parameter to test"); const xm = sel(["GET", "POST"]); const xOut = outBox();
+      pAttack.append(card("XSS tester (reflected)", "Inject a unique marker with HTML metachars; flags if it reflects unencoded.",
+        line(xu, xp, xm, btn("Test", run(xOut, () => api.sec_xss(xu.value, xp.value, xm.value), injFmt))), xOut));
+
+      const liu = ti("http://target/page"); const lip = ti("parameter to test"); const lim = sel(["GET", "POST"]); const liOut = outBox();
+      pAttack.append(card("LFI / path-traversal tester", "Inject traversal payloads; flags /etc/passwd, win.ini and php filter leaks.",
+        line(liu, lip, lim, btn("Test", run(liOut, () => api.sec_lfi(liu.value, lip.value, lim.value), injFmt))), liOut));
+
+      const stu = ti("http://target/page"); const stp = ti("parameter to test"); const stm = sel(["GET", "POST"]); const stOut = outBox();
+      pAttack.append(card("SSTI tester", "Inject template maths per engine; detects server-side evaluation.",
+        line(stu, stp, stm, btn("Test", run(stOut, () => api.sec_ssti(stu.value, stp.value, stm.value), injFmt))), stOut));
+
+      const ciu = ti("http://target/page"); const cip = ti("parameter to test"); const cim = sel(["GET", "POST"]); const ciOut = outBox();
+      pAttack.append(card("Command-injection tester", "Output-based (echo a token) then time-based (sleep) command-injection probes.",
+        line(ciu, cip, cim, btn("Test", run(ciOut, () => api.sec_cmdi(ciu.value, cip.value, cim.value), injFmt))), ciOut));
+
+      const bpu = ti("http://target/forbidden-path"); const bpOut = outBox();
+      const bpFmt = (b, r) => { if (r.ok === false) return show(b, "⚠ " + r.error);
+        const rows = (r.bypasses || []).map(x => "  [" + x.status + "] " + x.method + ": " + x.variant).join("\n");
+        show(b, "baseline status: " + r.baseline_status + "\n" + (r.found ? "POSSIBLE BYPASS:\n" + rows : r.note)); };
+      pAttack.append(card("403 bypass tester", "Try path tricks + spoofed headers to get past a 403/401. Read-only GETs.",
+        line(bpu, btn("Test", run(bpOut, () => api.sec_bypass403(bpu.value), bpFmt))), bpOut));
+
+      const pmu = ti("http://target/page"); const pmm = sel(["GET", "POST"]); const pmw = ti("param-name wordlist file (optional)"); const pmOut = outBox();
+      const pmFmt = (b, r) => { if (r.ok === false) return show(b, "⚠ " + r.error);
+        const rows = (r.found || []).map(x => "  " + x.param + "  —  " + x.signal).join("\n");
+        show(b, "tested " + r.tested + " param names\n\n" + (rows || "(none found)")); };
+      pAttack.append(card("Parameter miner", "Find hidden GET/POST params a page quietly accepts (Arjun-lite).",
+        line(pmu, pmm), line(pmw, btn("Mine", run(pmOut, () => api.sec_param_miner(pmu.value, pmm.value, pmw.value), pmFmt))), pmOut));
+
+      const cfu = ti("http://target/page-with-form"); const cfOut = outBox();
+      const cfFmt = (b, r) => { if (r.ok === false) return show(b, "⚠ " + r.error);
+        const fl = (r.forms || []).map(f => "  " + f.method + "  " + f.action + "  " + (f.has_csrf_token ? "[token ok]" : "[NO token]")).join("\n");
+        show(b, "SameSite cookies: " + r.samesite + "\n\nForms:\n" + (fl || "  (none)") + "\n\nIssues:\n" + (r.issues || []).map(i => " • " + i).join("\n")); };
+      pAttack.append(card("CSRF / form checker", "List a page's forms and flag missing CSRF tokens + weak SameSite cookies.",
+        line(cfu, btn("Check", run(cfOut, () => api.sec_csrf(cfu.value), cfFmt))), cfOut));
     }
 
     // =====================================================================

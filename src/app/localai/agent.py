@@ -106,6 +106,72 @@ TOOLS_SPEC = [
      "desc": "Open an application or file by name (e.g. 'notepad', 'calc')."},
     {"name": "fetch_web", "args": "url",
      "desc": "HTTP GET a URL and return the text (no JavaScript)."},
+    # Security toolkit — safe, read-only analysis helpers (no confirmation needed).
+    # Active scanners (port scan / network map / HTTP repeater) are deliberately
+    # NOT here: they stay in the Security tab so they only run on an explicit click.
+    {"name": "sec_decode", "args": "text, scheme",
+     "desc": "Decode text from an encoding. scheme: base64, base64url, base32, hex, url, html, rot13."},
+    {"name": "sec_encode", "args": "text, scheme",
+     "desc": "Encode text into an encoding (same schemes as sec_decode)."},
+    {"name": "sec_hash", "args": "text",
+     "desc": "Hash text with MD5/SHA-1/SHA-256/SHA-512 at once."},
+    {"name": "sec_hash_identify", "args": "value",
+     "desc": "Guess the type of a hash string from its length and alphabet."},
+    {"name": "sec_jwt_decode", "args": "token",
+     "desc": "Decode (NOT verify) a JWT and flag weaknesses (alg:none, no exp, sensitive claims)."},
+    {"name": "sec_dns", "args": "host",
+     "desc": "Resolve a hostname — forward + reverse DNS."},
+    {"name": "sec_ip_info", "args": "target",
+     "desc": "Resolve and classify an IP/host (public/private/reserved) with reverse DNS."},
+    {"name": "sec_cidr", "args": "cidr",
+     "desc": "Subnet math for a CIDR (network, broadcast, mask, usable host range)."},
+    {"name": "sec_my_ip", "args": "target (optional)",
+     "desc": "Pull your own IP addresses: default-route IP, all local interfaces (VPN/tun flagged), and "
+             "— if a target is given — the LHOST you'd use to reach it (for reverse shells). Handy on HTB/VPN."},
+    {"name": "sec_extract_ips", "args": "text",
+     "desc": "Pull every IPv4/IPv6/CIDR out of pasted text (nmap output, logs, scope lists)."},
+    {"name": "sec_revshell", "args": "lhost, lport",
+     "desc": "Generate reverse-shell one-liners (bash/python/php/nc/powershell/etc.) + matching listeners."},
+    {"name": "sec_payloads", "args": "category",
+     "desc": "Curated attack-string list for a category: sqli, xss, lfi, ssti, cmdi. No category lists them."},
+    {"name": "sec_cheatsheet", "args": "name",
+     "desc": "Pentest cheat-sheet text: tty (shell upgrade), privesc-linux, privesc-windows."},
+    {"name": "sec_nmap_parse", "args": "text",
+     "desc": "Parse pasted nmap output into a structured host/port/service list."},
+    {"name": "sec_magic_decode", "args": "text",
+     "desc": "Recursively auto-decode base64/base32/hex/url chains (CyberChef 'magic' style)."},
+    {"name": "sec_rsa", "args": "n, e (optional), c (optional)",
+     "desc": "RSA CTF helper: factor a small modulus or Wiener attack, derive d, optionally decrypt c."},
+    {"name": "sec_hash_crack", "args": "hash_value, algo",
+     "desc": "Dictionary-crack a hash (md5/sha1/sha256/sha512/ntlm) against a built-in common-password list."},
+    {"name": "sec_jwt_crack", "args": "token",
+     "desc": "Brute the HMAC secret of an HS256/384/512 JWT against the built-in list."},
+    {"name": "sec_jwt_forge", "args": "payload, alg, secret",
+     "desc": "Mint a JWT: alg:none (unsigned) or HS256/384/512 signed with a known secret. payload is JSON."},
+    {"name": "sec_transfer", "args": "lhost, lport",
+     "desc": "File-transfer one-liners (wget/curl/certutil/smb/scp/nc/base64) for Linux & Windows."},
+    {"name": "sec_webshells", "args": "kind",
+     "desc": "Webshell snippet for php/php-eval/jsp/asp/aspx. No kind lists them."},
+    {"name": "sec_msfvenom", "args": "lhost, lport",
+     "desc": "Build common msfvenom payload-generation commands (does not run them)."},
+    {"name": "sec_hexdump", "args": "data, encoding",
+     "desc": "Hexdump of input (encoding: text/hex/base64) + file-type guess from magic bytes."},
+    {"name": "sec_strings", "args": "data, encoding",
+     "desc": "Extract printable ASCII/UTF-16 strings from a blob (encoding: hex/base64/text)."},
+    {"name": "sec_xor_brute", "args": "data, encoding",
+     "desc": "Single-byte XOR brute-force; ranks the most English-looking results."},
+    {"name": "sec_file_id", "args": "data, encoding",
+     "desc": "Identify a file type from its header (magic) bytes."},
+    {"name": "sec_cisco7", "args": "value, mode",
+     "desc": "Decode/encode a Cisco type-7 password string."},
+    {"name": "sec_crt", "args": "remainders, moduli",
+     "desc": "Chinese Remainder Theorem solver (comma-separated lists)."},
+    {"name": "sec_hashext", "args": "known_hash, orig_len, append_data, algo",
+     "desc": "Hash length-extension (md5/sha1/sha256): forge append bytes + new hash without the secret."},
+    {"name": "sec_aes", "args": "mode, data, key, iv, cipher, data_fmt, key_fmt",
+     "desc": "AES-128/192/256 ECB/CBC encrypt/decrypt (PKCS#7). mode encrypt/decrypt; cipher ecb/cbc."},
+    {"name": "sec_cipher_solve", "args": "text",
+     "desc": "Brute-force classical ciphers (Caesar/ROT, Atbash, Morse, base-N) — handy for CTFs."},
 ]
 
 
@@ -217,6 +283,138 @@ class Tools:
         except Exception as e:
             self._log(tool, args, repr(e), "error")
             return f"ERROR: {e!r}"
+
+    # -- security toolkit (safe, read-only; no confirmation) --------------
+    @staticmethod
+    def _sec_out(r) -> str:
+        return json.dumps(r, ensure_ascii=False, indent=2)
+
+    def _t_sec_decode(self, a) -> str:
+        from . import security
+        return self._sec_out(security.decode(a.get("text", ""), a.get("scheme", "base64")))
+
+    def _t_sec_encode(self, a) -> str:
+        from . import security
+        return self._sec_out(security.encode(a.get("text", ""), a.get("scheme", "base64")))
+
+    def _t_sec_hash(self, a) -> str:
+        from . import security
+        return self._sec_out(security.hash_text(a.get("text", ""), a.get("algos")))
+
+    def _t_sec_hash_identify(self, a) -> str:
+        from . import security
+        return self._sec_out(security.hash_identify(a.get("value", a.get("text", ""))))
+
+    def _t_sec_jwt_decode(self, a) -> str:
+        from . import security
+        return self._sec_out(security.jwt_decode(a.get("token", a.get("text", ""))))
+
+    def _t_sec_dns(self, a) -> str:
+        from . import security
+        return self._sec_out(security.dns_lookup(a.get("host", a.get("domain", ""))))
+
+    def _t_sec_ip_info(self, a) -> str:
+        from . import security
+        return self._sec_out(security.ip_info(a.get("target", a.get("ip", a.get("host", "")))))
+
+    def _t_sec_cidr(self, a) -> str:
+        from . import security
+        return self._sec_out(security.cidr_calc(a.get("cidr", "")))
+
+    def _t_sec_my_ip(self, a) -> str:
+        from . import security
+        return self._sec_out(security.my_ip(a.get("target", "")))
+
+    def _t_sec_extract_ips(self, a) -> str:
+        from . import security
+        return self._sec_out(security.extract_ips(a.get("text", "")))
+
+    def _t_sec_revshell(self, a) -> str:
+        from . import security
+        return self._sec_out(security.revshell(a.get("lhost", ""), a.get("lport", 4444)))
+
+    def _t_sec_payloads(self, a) -> str:
+        from . import security
+        return self._sec_out(security.payloads(a.get("category", "")))
+
+    def _t_sec_cheatsheet(self, a) -> str:
+        from . import security
+        return self._sec_out(security.cheatsheet(a.get("name", "")))
+
+    def _t_sec_nmap_parse(self, a) -> str:
+        from . import security
+        return self._sec_out(security.nmap_parse(a.get("text", "")))
+
+    def _t_sec_magic_decode(self, a) -> str:
+        from . import security
+        return self._sec_out(security.magic_decode(a.get("text", "")))
+
+    def _t_sec_rsa(self, a) -> str:
+        from . import security
+        return self._sec_out(security.rsa_ctf(a.get("n", ""), a.get("e", "65537"), a.get("c", "")))
+
+    def _t_sec_hash_crack(self, a) -> str:
+        from . import security
+        return self._sec_out(security.hash_crack(a.get("hash_value", a.get("hash", "")), a.get("algo", "md5")))
+
+    def _t_sec_jwt_crack(self, a) -> str:
+        from . import security
+        return self._sec_out(security.jwt_crack(a.get("token", "")))
+
+    def _t_sec_jwt_forge(self, a) -> str:
+        from . import security
+        return self._sec_out(security.jwt_forge(a.get("payload", "{}"), a.get("alg", "none"), a.get("secret", "")))
+
+    def _t_sec_transfer(self, a) -> str:
+        from . import security
+        return self._sec_out(security.transfer_cheatsheet(a.get("lhost", "LHOST"), a.get("lport", 80)))
+
+    def _t_sec_webshells(self, a) -> str:
+        from . import security
+        return self._sec_out(security.webshells(a.get("kind", "")))
+
+    def _t_sec_msfvenom(self, a) -> str:
+        from . import security
+        return self._sec_out(security.msfvenom(a.get("lhost", "LHOST"), a.get("lport", 4444)))
+
+    def _t_sec_hexdump(self, a) -> str:
+        from . import security
+        return self._sec_out(security.hexdump(a.get("data", ""), a.get("encoding", "text")))
+
+    def _t_sec_strings(self, a) -> str:
+        from . import security
+        return self._sec_out(security.strings_extract(a.get("data", ""), a.get("encoding", "hex"), a.get("min_len", 4)))
+
+    def _t_sec_xor_brute(self, a) -> str:
+        from . import security
+        return self._sec_out(security.xor_brute(a.get("data", ""), a.get("encoding", "hex")))
+
+    def _t_sec_file_id(self, a) -> str:
+        from . import security
+        return self._sec_out(security.file_identify(a.get("data", ""), a.get("encoding", "hex")))
+
+    def _t_sec_cisco7(self, a) -> str:
+        from . import security
+        return self._sec_out(security.cisco_type7(a.get("value", ""), a.get("mode", "decode")))
+
+    def _t_sec_crt(self, a) -> str:
+        from . import security
+        return self._sec_out(security.crt(a.get("remainders", ""), a.get("moduli", "")))
+
+    def _t_sec_hashext(self, a) -> str:
+        from . import security
+        return self._sec_out(security.hash_extension(a.get("known_hash", ""), a.get("orig_len", 0),
+                                                     a.get("append_data", ""), a.get("algo", "sha256")))
+
+    def _t_sec_aes(self, a) -> str:
+        from . import security
+        return self._sec_out(security.aes_crypt(a.get("mode", "decrypt"), a.get("data", ""), a.get("key", ""),
+                                                a.get("iv", ""), a.get("cipher", "cbc"),
+                                                a.get("data_fmt", "base64"), a.get("key_fmt", "utf8")))
+
+    def _t_sec_cipher_solve(self, a) -> str:
+        from . import security
+        return self._sec_out(security.cipher_solve(a.get("text", a.get("ciphertext", ""))))
 
     # -- tools ------------------------------------------------------------
     def _t_read_file(self, a) -> str:

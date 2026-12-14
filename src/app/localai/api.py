@@ -13,7 +13,7 @@ import time
 import traceback
 import uuid
 
-from . import __version__, agent, model_scan, netguard, paths, qrgen, remote, router
+from . import __version__, agent, model_scan, netguard, paths, qrgen, remote, router, security
 from .server_manager import LlamaServer, ServerError
 from .settings_store import Settings
 from .storage import Store
@@ -945,6 +945,312 @@ class Api:
                 self._emit("search_index", building=False, error=str(e))
         threading.Thread(target=run, daemon=True).start()
         return True
+
+    # --- security toolkit -------------------------------------------------
+    # Thin wrappers over localai.security (stdlib-only, offline). The active-network
+    # tools (port scan, net map, http) are for the user's own / authorized targets;
+    # the UI says so and security.py caps the port/host counts.
+    def sec_encode(self, text, scheme):
+        return security.encode(text, scheme)
+
+    def sec_decode(self, text, scheme):
+        return security.decode(text, scheme)
+
+    def sec_hash(self, text, algos=None):
+        return security.hash_text(text, algos)
+
+    def sec_hmac(self, text, key, algo="sha256"):
+        return security.hmac_sign(text, key, algo)
+
+    def sec_hash_identify(self, value):
+        return security.hash_identify(value)
+
+    def sec_jwt(self, token):
+        return security.jwt_decode(token)
+
+    def sec_xor(self, text, key):
+        return security.xor_cipher(text, key)
+
+    def sec_entropy(self, text):
+        return security.shannon_entropy(text)
+
+    def sec_password_strength(self, pw):
+        return security.password_strength(pw)
+
+    def sec_gen_passphrase(self, words=4, sep="-"):
+        return security.gen_passphrase(words, sep)
+
+    def sec_gen_password(self, length=20, upper=True, lower=True, digits=True, symbols=True):
+        return security.gen_password(length, upper, lower, digits, symbols)
+
+    def sec_cipher_solve(self, text):
+        return security.cipher_solve(text)
+
+    def sec_http(self, method="GET", url="", headers=None, body="", timeout=15):
+        return security.http_request(method, url, headers, body, timeout)
+
+    def sec_security_headers(self, url):
+        return security.security_headers(url)
+
+    def sec_cookie_analyze(self, header_value):
+        return security.cookie_analyze(header_value)
+
+    def sec_dns(self, host):
+        return security.dns_lookup(host)
+
+    def sec_tls(self, host, port=443):
+        return security.tls_cert(host, port)
+
+    def sec_port_scan(self, host, ports="common", timeout=0.6):
+        return security.port_scan(host, ports, timeout)
+
+    def sec_ip_info(self, target):
+        return security.ip_info(target)
+
+    def sec_cidr(self, cidr):
+        return security.cidr_calc(cidr)
+
+    def sec_net_map(self, cidr, ports="common", timeout=0.6):
+        return security.net_map(cidr, ports, timeout)
+
+    def sec_my_ip(self, target=""):
+        return security.my_ip(target)
+
+    def sec_extract_ips(self, text):
+        return security.extract_ips(text)
+
+    # Pack 1 — exploitation & payloads
+    def sec_revshell(self, lhost="", lport=4444):
+        return security.revshell(lhost, lport)
+
+    def sec_payloads(self, category=""):
+        return security.payloads(category)
+
+    def sec_cheatsheet(self, name=""):
+        return security.cheatsheet(name)
+
+    # Pack 2 — web enumeration
+    def sec_dirbrute(self, url, wordlist_path="", extensions=""):
+        return security.dir_brute(url, wordlist_path, extensions)
+
+    def sec_subdomains(self, domain, wordlist_path=""):
+        return security.subdomain_brute(domain, wordlist_path)
+
+    def sec_banner(self, host, port):
+        return security.banner_grab(host, port)
+
+    def sec_nmap_parse(self, text):
+        return security.nmap_parse(text)
+
+    # Pack 3 — offline cracking
+    def sec_hash_crack(self, hash_value, algo="md5", wordlist_path=""):
+        return security.hash_crack(hash_value, algo, wordlist_path)
+
+    def sec_jwt_crack(self, token, wordlist_path=""):
+        return security.jwt_crack(token, wordlist_path)
+
+    def sec_rsa(self, n, e="65537", c=""):
+        return security.rsa_ctf(n, e, c)
+
+    # Pack 4 — CTF crypto & decoding
+    def sec_magic(self, text):
+        return security.magic_decode(text)
+
+    def sec_freq(self, text):
+        return security.freq_analysis(text)
+
+    def sec_vigenere(self, text, key, mode="decode"):
+        return security.vigenere(text, key, mode)
+
+    def sec_railfence(self, text, rails=3, mode="decode"):
+        return security.railfence(text, rails, mode)
+
+    # Pack 2 — offensive web
+    def sec_jwt_forge(self, payload, alg="none", secret=""):
+        return security.jwt_forge(payload, alg, secret)
+
+    def sec_cors(self, url, origin=""):
+        return security.cors_check(url, origin)
+
+    def sec_tech(self, url):
+        return security.tech_fingerprint(url)
+
+    def sec_whois(self, query):
+        return security.whois_lookup(query)
+
+    # Pack 3 — transfer & shells
+    def sec_transfer(self, lhost="LHOST", lport=80):
+        return security.transfer_cheatsheet(lhost, lport)
+
+    def sec_cradles(self, url="http://LHOST/x.ps1"):
+        return security.download_cradles(url)
+
+    def sec_webshells(self, kind=""):
+        return security.webshells(kind)
+
+    def sec_msfvenom(self, lhost="LHOST", lport=4444):
+        return security.msfvenom(lhost, lport)
+
+    # Pack 4 — forensics / binary
+    def sec_hexdump(self, data, encoding="text"):
+        return security.hexdump(data, encoding)
+
+    def sec_file_id(self, data, encoding="hex"):
+        return security.file_identify(data, encoding)
+
+    def sec_strings(self, data, encoding="hex", min_len=4):
+        return security.strings_extract(data, encoding, min_len)
+
+    def sec_zipcrack(self, path, wordlist_path=""):
+        return security.zip_crack(path, wordlist_path)
+
+    def sec_xor_brute(self, data, encoding="hex"):
+        return security.xor_brute(data, encoding)
+
+    # Pack 5 — crypto extras
+    def sec_cisco7(self, value, mode="decode"):
+        return security.cisco_type7(value, mode)
+
+    def sec_crt(self, remainders, moduli):
+        return security.crt(remainders, moduli)
+
+    def sec_modinv(self, a, m):
+        return security.mod_inverse(a, m)
+
+    def sec_hashext(self, known_hash, orig_len, append_data, algo="sha256"):
+        return security.hash_extension(known_hash, orig_len, append_data, algo)
+
+    def sec_aes(self, mode, data, key, iv="", cipher="cbc", data_fmt="base64", key_fmt="utf8"):
+        return security.aes_crypt(mode, data, key, iv, cipher, data_fmt, key_fmt)
+
+    # Pack 6 — active web attack suite (panel-only)
+    def sec_login_brute(self, url, username="admin", pass_field="password", user_field="username",
+                        wordlist_path="", fail_contains="", success_contains="", extra="",
+                        method="POST", delay=0.0):
+        return security.login_brute(url, username, pass_field, user_field, wordlist_path,
+                                    fail_contains, success_contains, extra, method, delay)
+
+    def sec_fuzz(self, url, wordlist_path="", header="", hide_status="404", match_status=""):
+        return security.fuzz(url, wordlist_path, header, hide_status, match_status)
+
+    def sec_sqli(self, url, param, method="GET"):
+        return security.sqli_test(url, param, method)
+
+    def sec_redirect(self, url, param):
+        return security.redirect_test(url, param)
+
+    # Pack 7 — service enumeration
+    def sec_tls_scan(self, host, port=443):
+        return security.tls_scan(host, port)
+
+    def sec_smtp(self, host, port=25, users=""):
+        return security.smtp_enum(host, port, users)
+
+    def sec_ftp(self, host, port=21):
+        return security.ftp_anon(host, port)
+
+    def sec_http_methods(self, url):
+        return security.http_methods(url)
+
+    def sec_takeover(self, host):
+        return security.subdomain_takeover(host)
+
+    # Pack 8 — threat intel (online, opt-in; keys per-call, never stored)
+    def sec_pwned(self, password):
+        return security.pwned_password(password)
+
+    def sec_shodan(self, ip, api_key):
+        return security.shodan_host(ip, api_key)
+
+    def sec_vt(self, resource, api_key):
+        return security.virustotal(resource, api_key)
+
+    def sec_hibp(self, account, api_key):
+        return security.hibp(account, api_key)
+
+    # --- security study aids (use the loaded local model) ----------------
+    # These reuse the normal chat path (_ensure_loaded + stream_chat), so they run
+    # fully offline on the same local model as chat. Prompt text only — nothing here
+    # changes the model profile, weights, or its uncensored behaviour.
+    _SEC_TUTOR = (
+        "You are a precise cybersecurity tutor for an authorised security student and CTF player. "
+        "Be accurate, concrete and practical — prefer real techniques, tools, commands and payloads over "
+        "vague advice. Assume a lawful, authorised lab / CTF / learning context. Answer in tight Markdown "
+        "with short headings and bullet points. Explain offensive techniques factually for learning; where "
+        "something is destructive, note how to practise it safely rather than refusing."
+    )
+
+    @staticmethod
+    def _sec_clip(s, n=6000):
+        s = s or ""
+        return s if len(s) <= n else s[:n] + "\n…[truncated]"
+
+    def _sec_llm(self, user, temperature=0.4):
+        """Blocking one-shot generation on the local model. Returns {ok, text, model}."""
+        models = self._models()
+        if not models:
+            return {"ok": False, "error": "No models are installed. Add one in Settings > Models."}
+        try:
+            mid = self._server.model_id if self._server.is_ready() else None
+            if not mid:
+                dec = router.decide(user, models, None)
+                mid = (dec or {}).get("model_id") or models[0]["id"]
+            self._ensure_loaded(mid)
+            m = self._model(mid)
+            prof = dict(m.get("profile") or {})
+            prof["temperature"] = temperature
+            msgs = [{"role": "system", "content": self._SEC_TUTOR},
+                    {"role": "user", "content": user}]
+            parts = []
+            for kind, piece in self._server.stream_chat(msgs, prof, threading.Event()):
+                if kind == "content":
+                    parts.append(piece)
+                elif kind == "done":
+                    break
+            text = "".join(parts).strip()
+            if not text:
+                return {"ok": False, "error": "The model returned an empty response. Try again."}
+            return {"ok": True, "text": text, "model": m.get("display_name") or mid}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def sec_explain(self, topic):
+        if not (topic or "").strip():
+            return {"ok": False, "error": "Enter a topic, term, or CVE."}
+        return self._sec_llm(
+            "Explain this clearly for a security student: " + topic.strip() +
+            "\n\nCover what it is, why it matters, a concrete example, and (where relevant) how it is "
+            "exploited and how it is defended. Keep it tight.", 0.35)
+
+    def sec_explain_finding(self, finding):
+        if not (finding or "").strip():
+            return {"ok": False, "error": "Paste a finding to explain."}
+        return self._sec_llm(
+            "A security scan reported this finding. Explain it to the student:\n\n" +
+            self._sec_clip(finding) +
+            "\n\nCover: what the vulnerability is, how an attacker exploits it (step by step, for learning), "
+            "the real-world impact, and exactly how to remediate it. Include a short example payload or fix "
+            "where useful.", 0.35)
+
+    def sec_quiz(self, topic, n=5):
+        if not (topic or "").strip():
+            return {"ok": False, "error": "Enter a topic to be quizzed on."}
+        try:
+            n = max(1, min(15, int(n)))
+        except Exception:
+            n = 5
+        return self._sec_llm(
+            f"Create {n} practice questions to test understanding of: {topic.strip()}\n\n"
+            "Mix recall and applied/scenario questions. Number them. After all questions, add an "
+            "'## Answers' section with the correct answer and a one-line why for each.", 0.6)
+
+    def sec_analyze(self, text):
+        if not (text or "").strip():
+            return {"ok": False, "error": "Paste a payload, command, snippet, log line, or request."}
+        return self._sec_llm(
+            "Analyse the following — it may be a payload, command, code snippet, log line, or HTTP request. "
+            "Explain what it does, what it targets, whether it looks malicious or benign, the key indicators, "
+            "and how to detect or defend against it:\n\n" + self._sec_clip(text), 0.3)
 
     # --- reading pasted links --------------------------------------------
     def _turn_context(self, last_user: str) -> list:

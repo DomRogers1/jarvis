@@ -189,6 +189,20 @@ PRESETS = [
                        "kv_cache_type": "q8_0", "n_gpu_layers": 999, "n_cpu_moe": 14,
                        "extra_args": "--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU "
                                      "--top-k 20 --min-p 0.0 --spec-type draft-mtp --spec-draft-n-max 2"}),
+    # Qwen3-Coder-Next 80B-A3B (qwen3next arch, 48 layers, 512 experts/10 active, ~3B active).
+    # Coder/instruct model -- NOT a thinking model (its template only allows optional
+    # natural-language reasoning before a call), so no --reasoning toggle is needed; it
+    # emits Qwen3-Coder XML tool-calls that llama.cpp parses cleanly via --jinja (verified).
+    # 38 GB at Q3_K_XL does not fit 16 GB VRAM, so most experts live in system RAM.
+    # n_cpu_moe sweep at 32K ctx (2026-12-13): auto-fit spilled (VRAM 15.8G, 1.3 tok/s).
+    # Explicit ngl=999 + n_cpu_moe: 48=3985MiB/15.2  40=10189/16.6  36=13027/~18  32=15773/19.9
+    #   24=15825/9.7 (spill cliff). VRAM is stable vs prompt size (compute buffer fixed).
+    # Picked 36: ~18 tok/s gen with 3.3 GB VRAM headroom -- safe for long unattended scans
+    # even while the GPU is used elsewhere; 32 is a touch faster but leaves only ~0.5 GB.
+    # Abliteration is in the weights, untouched here. See [[abliteration-preserve]] / tools/shannon.
+    ("qwen3-coder-next", {"display_name": "Qwen3-Coder-Next 80B", "tags": ["coding", "general"],
+                          "temperature": 0.7, "top_p": 0.8, "ctx": 32768,
+                          "kv_cache_type": "q8_0", "n_gpu_layers": 999, "n_cpu_moe": 36}),
     ("devstral", {"display_name": "Devstral Small 2 24B", "tags": ["coding"],
                   # 12K is the largest context that keeps the whole model in 16 GB VRAM
                   # (Windows uses ~1 GB): 27 tok/s vs 17 tok/s at 16K. Keep the default

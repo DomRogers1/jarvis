@@ -78,7 +78,7 @@ SettingsRegistry.register({
       "Subnet (CIDR) calculator": { what: "Works out network/broadcast addresses, host range and host count for a CIDR.", how: "Enter a CIDR like 10.0.0.0/24 and click Calculate." },
       "Port scanner": { what: "TCP-connect scan of common or listed ports on a single host. Authorised targets only.", how: "Enter the host and optional port list, click Scan." },
       "Network mapper": { what: "Sweeps a CIDR/range for live hosts and open ports. Authorised networks only.", how: "Enter a CIDR or range and click Map." },
-      "My IP / LHOST puller": { what: "Shows your local, VPN (tun0) and public IPs — the value you set as LHOST on HTB/THM.", how: "Click to pull; copy the VPN/tun0 address into your reverse shell or listener." },
+      "IP puller (local / LHOST / external)": { what: "Shows your own addresses: local + VPN/tun interfaces and the default-route source IP (the LHOST for reverse shells on HTB/THM), plus your external/public IP on demand.", how: "Click 'Pull my IPs' for local/VPN addresses — give a target first to get the exact source IP for reaching it. Click 'Pull external IP' to fetch your public IP; that one goes online." },
       "Extract IPs": { what: "Pulls every IPv4/IPv6 address out of pasted text.", how: "Paste logs or tool output and click Extract." },
       "Directory brute-force": { what: "Discovers hidden web paths/files from a wordlist. Authorised targets only.", how: "Enter the base URL and an optional wordlist file, click Run." },
       "Subdomain brute-force": { what: "Finds live subdomains from a wordlist via DNS resolution.", how: "Enter the domain and an optional wordlist, click Run." },
@@ -367,7 +367,7 @@ SettingsRegistry.register({
       pRecon.append(card("Network mapper", "Find live hosts in a subnet (≤ /24) and their open ports. Can take ~a minute.",
         line(mc, mp, btn("Map", run(mOut, () => api.sec_net_map(mc.value, mp.value || "common", 0.6), mfmt))), mOut));
 
-      // My IP / LHOST puller
+      // IP puller — local interfaces / LHOST + optional external (online)
       const mi = ti("target IP/host for LHOST (optional)"); const miOut = outBox();
       const myIpFmt = (b, r) => { if (r.ok === false) return show(b, "⚠ " + r.error);
         const L = ["Hostname: " + r.hostname, "Default outbound IP: " + (r.default_outbound_ip || "—")];
@@ -376,8 +376,11 @@ SettingsRegistry.register({
         L.push("", "Interfaces:");
         (r.interfaces || []).forEach(i => L.push("  " + String(i.ip).padEnd(20) + " " + (i.interface || i.family || "") + (i.likely_vpn ? "   ★ VPN" : "")));
         show(b, L.join("\n")); };
-      pRecon.append(card("My IP / LHOST puller", "Your own addresses — incl. the VPN/tun IP to use as LHOST for reverse shells. Give a target to get the exact source IP for reaching it.",
-        line(mi, btn("Pull", run(miOut, () => api.sec_my_ip(mi.value), myIpFmt))), miOut));
+      const pubIpFmt = (b, r) => r.ok === false ? show(b, "⚠ " + r.error)
+        : show(b, "External (public) IP — as the internet sees you:\n  IPv4: " + (r.public_ipv4 || "—") + "\n  IPv6: " + (r.public_ipv6 || "—"));
+      pRecon.append(card("IP puller (local / LHOST / external)", "Your own addresses — incl. the VPN/tun IP to use as LHOST for reverse shells (give a target for the exact source IP), plus your external/public IP on demand.",
+        line(mi, btn("Pull my IPs", run(miOut, () => api.sec_my_ip(mi.value), myIpFmt)),
+          btn("Pull external IP ⚠ online", run(miOut, () => api.sec_public_ip(), pubIpFmt))), miOut));
 
       // Extract IPs from text
       const ex = ta("Paste nmap output, logs, a scope list…", 3); const exOut = outBox();

@@ -761,6 +761,40 @@ def my_ip(target: str = "") -> dict:
     return _ok(**info)
 
 
+_IP_ECHO_V4 = ["https://api.ipify.org", "https://ipv4.icanhazip.com", "https://ifconfig.me/ip"]
+_IP_ECHO_V6 = ["https://api6.ipify.org", "https://ipv6.icanhazip.com"]
+
+
+def public_ip() -> dict:
+    """Pull your EXTERNAL (public) IP — the address the internet sees. ONLINE: makes
+    an outbound HTTPS request to a public IP-echo service (tries several)."""
+    def _fetch(url):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "curl/8"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                ip = r.read(128).decode("utf-8", "replace").strip()
+            return ip if _is_ip(ip) else None
+        except Exception:
+            return None
+
+    v4 = None
+    for u in _IP_ECHO_V4:
+        v4 = _fetch(u)
+        if v4 and "." in v4:
+            break
+        v4 = None
+    v6 = None
+    for u in _IP_ECHO_V6:
+        cand = _fetch(u)
+        if cand and ":" in cand:
+            v6 = cand
+            break
+    if not v4 and not v6:
+        return _err("no internet, or all public IP-echo services are unreachable")
+    return _ok(public_ipv4=v4, public_ipv6=v6,
+               note="your external IP as seen from the internet (sent an outbound request)")
+
+
 def extract_ips(text: str) -> dict:
     """Pull every IPv4, IPv6 and CIDR out of pasted text (nmap output, logs, a
     scope list). De-duplicated and validated."""

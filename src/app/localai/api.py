@@ -1016,6 +1016,9 @@ class Api:
     def sec_my_ip(self, target=""):
         return security.my_ip(target)
 
+    def sec_public_ip(self):
+        return security.public_ip()
+
     def sec_extract_ips(self, text):
         return security.extract_ips(text)
 

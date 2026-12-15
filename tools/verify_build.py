@@ -162,6 +162,11 @@ checks = {
                                      and V("localai.settings_store", "max_inject")
                                      and has_text("sections/skills.js", "skills_save", "skills_preview")
                                      and has_text("index.html", "sections/skills.js"),
+    "48 skill crystallization (learn from memory)": V("localai.crystallize", "cluster_memories",
+                                        "parse_proposal", "coverage", "gate", "score", "run", "SKILL_SYNTH_SYS")
+                                     and V("localai.api", "crystallize_scan", "crystallize_accept", "_llm_oneshot")
+                                     and V("localai.settings_store", "crystallize_min")
+                                     and has_text("sections/skills.js", "crystallize_scan", "crystallize_accept"),
     "34 JARVIS persona + boot greeting":     V("localai.assistant", "AssistantHub", "persona_prompt", "greeting")
                                              and V("localai.api", "_persona_prompt", "assistant_status")
                                              and has_text("sections/assistant.js", "persona_enabled")

@@ -89,6 +89,49 @@ SettingsRegistry.register({
     };
     testIn.addEventListener("keydown", e => { if (e.key === "Enter") runTest(); });
 
+    // -- crystallization: learn skills from clustered memories --
+    const crystalBox = el("div", {});
+    const scanBtn = el("button", { class: "btn", text: "✨ Learn skills from memory" });
+    const renderProposals = (props) => {
+      crystalBox.replaceChildren();
+      if (!props.length) return;
+      crystalBox.append(el("div", { class: "sk-meta", style: "margin:4px 0 6px",
+        text: `${props.length} proposed skill${props.length === 1 ? "" : "s"} — review and keep the good ones:` }));
+      for (const p of props) {
+        const typeBadge = el("span", { class: "sk-badge" + (p.type === "update" ? "" : " imported"),
+          text: p.type === "update" ? "update" : "new" });
+        const body = el("pre", { style: "white-space:pre-wrap;font-size:12.5px;margin:6px 0;max-height:220px;overflow:auto;opacity:.9", text: p.body });
+        const srcs = el("div", { class: "sk-meta", text: "from " + (p.source_ids || []).length + " memories · score " + p.score + " · coverage " + p.coverage });
+        const card = el("li", { class: "sk-item" });
+        const accept = el("button", { class: "btn primary small", text: p.type === "update" ? "Replace" : "Keep" });
+        const dismiss = el("button", { class: "btn small", text: "Dismiss", style: "margin-left:8px" });
+        accept.onclick = async () => {
+          const res = await ctx.api.crystallize_accept(p);
+          if (res.ok) { ctx.toast("Saved skill: " + p.name); card.remove(); renderList(); }
+          else ctx.toast(res.error || "Could not save", true);
+        };
+        dismiss.onclick = () => card.remove();
+        card.append(
+          el("div", { class: "sk-head" }, el("span", { class: "sk-name", text: p.name }), typeBadge),
+          p.description ? el("div", { class: "sk-desc", text: p.description }) : el("span", {}),
+          body, srcs, el("div", {}, accept, dismiss));
+        const ul = crystalBox.querySelector("ul") || el("ul", { class: "sk-list" });
+        if (!ul.isConnected) crystalBox.append(ul);
+        ul.append(card);
+      }
+    };
+    scanBtn.onclick = async () => {
+      scanBtn.disabled = true; scanBtn.textContent = "Reading your memories…";
+      crystalBox.replaceChildren(el("div", { class: "muted", text: "Clustering memories and synthesising skills — this runs the local model, give it a moment…" }));
+      try {
+        const res = await ctx.api.crystallize_scan();
+        crystalBox.replaceChildren();
+        if (!res.ok) { ctx.toast(res.error || "Scan failed", true); return; }
+        if (!res.proposals || !res.proposals.length) { crystalBox.append(el("div", { class: "muted", text: res.note || "No new skills found." })); return; }
+        renderProposals(res.proposals);
+      } finally { scanBtn.disabled = false; scanBtn.textContent = "✨ Learn skills from memory"; }
+    };
+
     const maxIn = el("input", { type: "number", min: "1", max: "8", value: String(cfg.max_inject ?? 3), style: "width:64px" });
     maxIn.addEventListener("change", async () => {
       let v = parseInt(maxIn.value, 10); if (isNaN(v)) v = 3; v = Math.max(1, Math.min(8, v));
@@ -118,6 +161,12 @@ SettingsRegistry.register({
         el("div", { style: "display:flex;gap:8px;margin-top:12px" },
           testIn, el("button", { class: "btn small", text: "Test", onclick: runTest })),
         testOut),
+      group("Learn from memory",
+        el("div", { class: "hint", style: "margin-bottom:8px", text:
+          "Find repeated patterns across your saved memories and turn them into skills. " +
+          "Clusters a few related memories, drafts a skill with the local model, and only " +
+          "replaces an existing crystallized skill if the new draft scores higher. You approve each one." }),
+        scanBtn, crystalBox),
       group("Your skills", listBox),
       el("div", { class: "set-group sk-editor" }, formTitle,
         el("div", { style: "display:flex;flex-direction:column;gap:8px" },

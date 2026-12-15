@@ -13,7 +13,7 @@ import time
 import traceback
 import uuid
 
-from . import __version__, agent, model_scan, netguard, paths, qrgen, remote, router, security, skills
+from . import __version__, agent, crystallize, model_scan, netguard, paths, qrgen, remote, router, security, skills
 from .server_manager import LlamaServer, ServerError
 from .settings_store import Settings
 from .storage import Store
@@ -574,6 +574,72 @@ class Api:
         return ("You have saved SKILLS — reusable procedures you've learned for tasks like "
                 "this one. If one clearly fits the current request, follow its steps; "
                 "otherwise ignore it:\n\n" + "\n\n".join(blocks))
+
+    def _llm_oneshot(self, system: str, user: str, temperature: float = 0.4) -> dict:
+        """Blocking one-shot generation on the local model with a given system prompt.
+        Returns {ok, text, model, error}. Prompt-only — no model/profile/weight change."""
+        models = self._models()
+        if not models:
+            return {"ok": False, "error": "No models are installed. Add one in Settings > Models."}
+        try:
+            mid = self._server.model_id if self._server.is_ready() else None
+            if not mid:
+                dec = router.decide(user, models, None)
+                mid = (dec or {}).get("model_id") or models[0]["id"]
+            self._ensure_loaded(mid)
+            m = self._model(mid)
+            prof = dict(m.get("profile") or {})
+            prof["temperature"] = temperature
+            msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+            parts = []
+            for kind, piece in self._server.stream_chat(msgs, prof, threading.Event()):
+                if kind == "content":
+                    parts.append(piece)
+                elif kind == "done":
+                    break
+            text = "".join(parts).strip()
+            return {"ok": bool(text), "text": text, "model": m.get("display_name") or mid,
+                    "error": "" if text else "The model returned an empty response."}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    # --- skill crystallization (cluster memories -> synthesise skills) ----
+    def crystallize_scan(self):
+        """Cluster the saved memories and propose reusable skills from the big
+        clusters (one local-model call per cluster; user-triggered, nothing saved).
+        A cluster already covered by a crystallized skill is only re-proposed if the
+        rebuilt version scores strictly higher."""
+        if not self._settings.get("skills", "enabled", True):
+            return {"ok": False, "error": "Skills are turned off (Settings > Skills)."}
+        mems = [m for m in self._store.list_memory() if m.get("text")]
+        min_size = int(self._settings.get("skills", "crystallize_min", 4) or 4)
+        if len(mems) < min_size:
+            return {"ok": True, "proposals": [],
+                    "note": f"Need at least {min_size} memories to find a pattern (have {len(mems)})."}
+        min_cov = float(self._settings.get("skills", "crystallize_min_coverage", 0.5) or 0.5)
+
+        def synth(system, user):
+            r = self._llm_oneshot(system, user, 0.3)
+            return r.get("text", "") if r.get("ok") else ""
+
+        try:
+            props = crystallize.run(mems, self._skills.list(), synth,
+                                    min_size=min_size, min_coverage=min_cov)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+        note = "" if props else "No new reusable skills found in your memories yet."
+        return {"ok": True, "proposals": props, "note": note}
+
+    def crystallize_accept(self, proposal: dict):
+        """Save an accepted proposal as a crystallized skill (new or an update)."""
+        proposal = proposal or {}
+        name = proposal.get("name", "")
+        body = proposal.get("body", "")
+        if not name or not body:
+            return {"ok": False, "error": "Proposal is missing a name or body."}
+        slug = proposal.get("slug") if proposal.get("type") == "update" else None
+        return self._skills.save(name, proposal.get("description", ""), body,
+                                 slug=slug, source="crystallized")
 
     def _persona_prompt(self) -> str:
         a = self._assistant

@@ -155,6 +155,13 @@ checks = {
                                      and V("localai.settings_store", "max_inject")
                                      and has_text("sections/memory.js", "memory_learn", "memory_stats")
                                      and has_text("app.js", "currentChatId"),
+    "47 skills (SKILL.md auto-load)": V("localai.skills", "SkillStore", "parse_skill_md",
+                                        "retrieve", "import_path", "seed_if_empty", "slugify")
+                                     and V("localai.api", "_skills_system_prompt", "skills_save",
+                                           "skills_list", "skills_import", "_skills")
+                                     and V("localai.settings_store", "max_inject")
+                                     and has_text("sections/skills.js", "skills_save", "skills_preview")
+                                     and has_text("index.html", "sections/skills.js"),
     "34 JARVIS persona + boot greeting":     V("localai.assistant", "AssistantHub", "persona_prompt", "greeting")
                                              and V("localai.api", "_persona_prompt", "assistant_status")
                                              and has_text("sections/assistant.js", "persona_enabled")

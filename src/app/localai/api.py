@@ -13,7 +13,7 @@ import time
 import traceback
 import uuid
 
-from . import __version__, agent, model_scan, netguard, paths, qrgen, remote, router, security
+from . import __version__, agent, model_scan, netguard, paths, qrgen, remote, router, security, skills
 from .server_manager import LlamaServer, ServerError
 from .settings_store import Settings
 from .storage import Store
@@ -48,6 +48,7 @@ class Api:
         self._applinks = None
         self._updater = None
         self._remote = remote.RemoteHub(self)
+        self._skills = skills.SkillStore(self._settings)
         self._assistant = None                 # set by main: persona / reminders / briefing
         self._voice_pending = False            # a voice transcript is about to arrive via send()
         self._last_from_voice = False          # did the turn now generating come from voice?
@@ -57,6 +58,10 @@ class Api:
     # --- plumbing ---------------------------------------------------------
     def _attach(self, window):
         self._window = window
+        try:
+            self._skills.seed_if_empty()        # first run: one example skill
+        except Exception:
+            traceback.print_exc()
         threading.Thread(target=self._idle_watch, name="idle-unload", daemon=True).start()
         try:
             if self._settings.get("remote", "enabled", False):
@@ -519,6 +524,56 @@ class Api:
             if row and row.get("id") not in {a.get("id") for a in added}:
                 added.append(row)
         return {"ok": True, "added": len(added), "items": added}
+
+    # --- skills (reusable SKILL.md procedures the agent/assistant auto-load) --
+    def skills_list(self):
+        return self._skills.list()
+
+    def skills_get(self, slug: str):
+        return self._skills.get(slug)
+
+    def skills_save(self, name: str, description: str, body: str, slug: str = None):
+        return self._skills.save(name, description, body, slug=slug)
+
+    def skills_delete(self, slug: str):
+        return {"ok": self._skills.delete(slug)}
+
+    def skills_set_enabled(self, slug: str, on: bool):
+        return {"ok": self._skills.set_enabled(slug, bool(on))}
+
+    def skills_import(self):
+        """Import skills from a file or folder the user picks (SKILL.md, a skill
+        folder, or a parent folder of skills)."""
+        path = self.pick_folder()
+        if not path:
+            return {"ok": False, "error": "", "cancelled": True}
+        return self._skills.import_path(path)
+
+    def skills_import_file(self):
+        path = self.pick_file([("SKILL.md / Markdown", "*.md")])
+        if not path:
+            return {"ok": False, "error": "", "cancelled": True}
+        return self._skills.import_path(path)
+
+    def skills_preview(self, query: str):
+        """Which skills would be sent for this text — for the settings tab's tester."""
+        return self._skills.retrieve(query or "", k=int(self._settings.get("skills", "max_inject", 3) or 3))
+
+    def _skills_system_prompt(self, query: str) -> str:
+        if not self._settings.get("skills", "enabled", True):
+            return ""
+        try:
+            sk = self._skills.retrieve(
+                query or "", k=int(self._settings.get("skills", "max_inject", 3) or 3))
+        except Exception:
+            return ""
+        if not sk:
+            return ""
+        self._skills.bump([s["slug"] for s in sk])   # used = ranked higher next time
+        blocks = [f"### {s['name']}\n{s.get('inject_body') or s['body']}" for s in sk]
+        return ("You have saved SKILLS — reusable procedures you've learned for tasks like "
+                "this one. If one clearly fits the current request, follow its steps; "
+                "otherwise ignore it:\n\n" + "\n\n".join(blocks))
 
     def _persona_prompt(self) -> str:
         a = self._assistant
@@ -1747,6 +1802,7 @@ class Api:
                         "it passes — it will be run to check you before the task is accepted.")
                 msgs = self._build_messages(
                     [agent.system_prompt(allowed), self._memory_system_prompt(last_user),
+                     self._skills_system_prompt(last_user),
                      self._project_context(pinned), goal_part, auto_part, verify_part],
                     history, turn_ctx)
 
@@ -1965,8 +2021,8 @@ class Api:
                 persona_sys = persona.get("system", "") if persona else ""
                 msgs = self._build_messages(
                     [self._persona_prompt(), persona_sys, prof.get("system_prompt"),
-                     self._memory_system_prompt(last_user), self._project_context(folder),
-                     self._rag_context(folder, last_user)],
+                     self._memory_system_prompt(last_user), self._skills_system_prompt(last_user),
+                     self._project_context(folder), self._rag_context(folder, last_user)],
                     history, ctx_future.result())
                 if image:
                     for mm in reversed(msgs):

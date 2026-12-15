@@ -148,6 +148,13 @@ checks = {
                                      and V("localai.file_search", "retrieve", "_best_window")
                                      and V("localai.settings_store", "answer_from_files")
                                      and has_text("sections/search.js", "answer_from_files"),
+    "46 memory v2: typed + retrieval + learn": V("localai.storage", "retrieve_memory", "decay_memory",
+                                                 "bump_memory", "memory_stats", "_mem_tokens", "_tier")
+                                     and V("localai.api", "memory_learn", "_parse_memories",
+                                           "memory_stats", "memory_decay", "_MEM_EXTRACT_SYS")
+                                     and V("localai.settings_store", "max_inject")
+                                     and has_text("sections/memory.js", "memory_learn", "memory_stats")
+                                     and has_text("app.js", "currentChatId"),
     "34 JARVIS persona + boot greeting":     V("localai.assistant", "AssistantHub", "persona_prompt", "greeting")
                                              and V("localai.api", "_persona_prompt", "assistant_status")
                                              and has_text("sections/assistant.js", "persona_enabled")

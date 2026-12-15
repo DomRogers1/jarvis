@@ -450,6 +450,7 @@
   window.LocalAI = {
     async _openForTest(chatId) { await loadChats(); await openChat(chatId); },
     reloadModes() { return renderModeSwitch(); },
+    currentChatId() { return S.chatId; },
     onEvent(ev) {
       switch (ev.type) {
         case "server":

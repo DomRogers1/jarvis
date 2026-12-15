@@ -1,5 +1,7 @@
 """Chat history in SQLite at data/chats.db."""
 import json
+import math
+import re
 import sqlite3
 import threading
 import time
@@ -7,6 +9,41 @@ import uuid
 from pathlib import Path
 
 from . import paths
+
+# --- memory retrieval (offline, stdlib-only lexical scoring) -----------------
+# The persistent-memory set is small (tens to low hundreds of facts), so we rank
+# it in Python instead of standing up a second FTS5 index — no new deps, no
+# trigger-sync, and plenty fast. Light suffix stemming gives rough semantic
+# matching ("scanning" ~ "scan") the same way file_search's porter tokenizer does.
+_MEM_STOP = {
+    "the", "a", "an", "of", "to", "and", "or", "is", "are", "was", "were", "be",
+    "in", "on", "at", "for", "with", "my", "me", "i", "you", "it", "that", "this",
+    "as", "by", "from", "but", "if", "so", "do", "does", "did", "has", "have",
+    "had", "will", "can", "about", "what", "when", "how", "why", "they", "he",
+    "she", "we", "us", "our", "your", "his", "her", "them", "then", "than",
+    # low-information verbs/fillers: generic and would otherwise match everything
+    "use", "run", "get", "got", "make", "made", "like", "need", "want", "work",
+    "thing", "way", "really", "just", "also", "should", "would", "could", "please",
+    "some", "any", "there", "here", "into", "over", "out", "all", "more", "most",
+}
+
+
+def _stem(w: str) -> str:
+    for suf in ("ings", "ing", "edly", "ies", "ied", "ed", "es", "s"):
+        if len(w) > len(suf) + 2 and w.endswith(suf):
+            return w[: -len(suf)]
+    return w
+
+
+def _mem_tokens(text: str) -> set:
+    out = set()
+    for t in re.findall(r"[a-z0-9]+", (text or "").lower()):
+        if len(t) <= 2 or t in _MEM_STOP:
+            continue
+        s = _stem(t)
+        if s not in _MEM_STOP:   # re-check after stemming ("uses"->"use")
+            out.add(s)
+    return out
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chats (
@@ -30,7 +67,13 @@ CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, id);
 CREATE TABLE IF NOT EXISTS memory (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     text TEXT NOT NULL,
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'note',
+    source TEXT NOT NULL DEFAULT 'manual',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    hits INTEGER NOT NULL DEFAULT 0,
+    last_hit REAL NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS clipboard (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -84,6 +127,19 @@ class Store:
             self._db.execute("ALTER TABLE chats ADD COLUMN mode TEXT NOT NULL DEFAULT 'normal'")
         if "folder" not in cols:
             self._db.execute("ALTER TABLE chats ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
+        # Memory v2: typed, decaying, retrieval-ranked facts. Older DBs have only
+        # (id, text, created_at); add the rest non-destructively.
+        mcols = {r["name"] for r in self._db.execute("PRAGMA table_info(memory)").fetchall()}
+        for name, ddl in (
+            ("kind", "ALTER TABLE memory ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'"),
+            ("source", "ALTER TABLE memory ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"),
+            ("pinned", "ALTER TABLE memory ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
+            ("hits", "ALTER TABLE memory ADD COLUMN hits INTEGER NOT NULL DEFAULT 0"),
+            ("last_hit", "ALTER TABLE memory ADD COLUMN last_hit REAL NOT NULL DEFAULT 0"),
+            ("archived", "ALTER TABLE memory ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if name not in mcols:
+                self._db.execute(ddl)
 
     def _q(self, sql, args=()):
         with self._lock:
@@ -156,27 +212,165 @@ class Store:
         if r and r["role"] == "assistant":
             self._q("DELETE FROM messages WHERE id=?", (r["id"],))
 
-    # persistent memory ----------------------------------------------
-    def list_memory(self) -> list[dict]:
-        rows = self._q("SELECT * FROM memory ORDER BY id").fetchall()
-        return [dict(r) for r in rows]
+    # persistent memory (v2: typed, retrieval-ranked, decaying) -------
+    KINDS = ("note", "preference", "fact", "pattern", "error", "security", "correction")
 
-    def add_memory(self, text: str) -> dict:
+    @classmethod
+    def _norm_kind(cls, kind: str) -> str:
+        kind = (kind or "note").strip().lower()
+        return kind if kind in cls.KINDS else "note"
+
+    @staticmethod
+    def _tier(hits: int, last_hit: float, created_at: float, now: float) -> str:
+        """HOT/WARM/COLD by use and age — borrowed from Ultron's memory tiers, so
+        heavily-used facts rank first and stale never-used ones fall away."""
+        age_days = (now - (created_at or now)) / 86400.0
+        hot_recent = last_hit and (now - last_hit) < 7 * 86400.0
+        if hits >= 3 or (hits >= 1 and hot_recent):
+            return "hot"
+        if hits == 0 and age_days > 30:
+            return "cold"
+        return "warm"
+
+    def _mem_row(self, r: dict, now: float = None) -> dict:
+        d = dict(r)
+        now = now or time.time()
+        d["pinned"] = bool(d.get("pinned"))
+        d["archived"] = bool(d.get("archived"))
+        d["tier"] = self._tier(d.get("hits", 0), d.get("last_hit", 0),
+                               d.get("created_at", now), now)
+        return d
+
+    def list_memory(self, include_archived: bool = False) -> list[dict]:
+        sql = "SELECT * FROM memory"
+        if not include_archived:
+            sql += " WHERE archived=0"
+        sql += " ORDER BY pinned DESC, id"
+        now = time.time()
+        return [self._mem_row(r, now) for r in self._q(sql).fetchall()]
+
+    def add_memory(self, text: str, kind: str = "note", source: str = "manual",
+                   pinned: bool = False, dedupe: bool = True) -> dict:
         text = (text or "").strip()
         if not text:
             return {}
+        kind = self._norm_kind(kind)
+        if dedupe:
+            dup = self._find_duplicate(text)
+            if dup:
+                return self._mem_row(dup)   # already known — don't pile up near-copies
         now = time.time()
-        cur = self._q("INSERT INTO memory (text, created_at) VALUES (?,?)", (text, now))
-        return {"id": cur.lastrowid, "text": text, "created_at": now}
+        cur = self._q(
+            "INSERT INTO memory (text, created_at, kind, source, pinned) VALUES (?,?,?,?,?)",
+            (text, now, kind, (source or "manual"), 1 if pinned else 0))
+        return {"id": cur.lastrowid, "text": text, "created_at": now, "kind": kind,
+                "source": source or "manual", "pinned": bool(pinned), "hits": 0,
+                "last_hit": 0, "archived": False, "tier": "warm"}
 
-    def update_memory(self, mem_id: int, text: str) -> None:
-        self._q("UPDATE memory SET text=? WHERE id=?", ((text or "").strip(), int(mem_id)))
+    def _find_duplicate(self, text: str, thresh: float = 0.7) -> dict | None:
+        """An active memory that already says the same thing, so near-copies don't
+        pile up. Matches on exact (normalised) text, or a strong token overlap
+        (>= 2 shared content words AND Jaccard >= thresh) — e.g. "Prefers concise
+        answers" vs "I prefer concise answers please". The 2-word floor stops tiny
+        one-token facts ("Based in the UK" vs "...US") from false-merging."""
+        norm = re.sub(r"\s+", " ", (text or "").strip().lower())
+        want = _mem_tokens(text)
+        for r in self._q("SELECT * FROM memory WHERE archived=0").fetchall():
+            if re.sub(r"\s+", " ", (r["text"] or "").strip().lower()) == norm and norm:
+                return dict(r)
+            have = _mem_tokens(r["text"])
+            inter = want & have
+            if len(inter) >= 2 and len(inter) / len(want | have) >= thresh:
+                return dict(r)
+        return None
+
+    def update_memory(self, mem_id: int, text: str = None, kind: str = None,
+                      pinned: bool = None, archived: bool = None) -> None:
+        sets, args = [], []
+        if text is not None:
+            sets.append("text=?"); args.append((text or "").strip())
+        if kind is not None:
+            sets.append("kind=?"); args.append(self._norm_kind(kind))
+        if pinned is not None:
+            sets.append("pinned=?"); args.append(1 if pinned else 0)
+        if archived is not None:
+            sets.append("archived=?"); args.append(1 if archived else 0)
+        if not sets:
+            return
+        args.append(int(mem_id))
+        self._q(f"UPDATE memory SET {', '.join(sets)} WHERE id=?", tuple(args))
 
     def delete_memory(self, mem_id: int) -> None:
         self._q("DELETE FROM memory WHERE id=?", (int(mem_id),))
 
     def clear_memory(self) -> None:
         self._q("DELETE FROM memory")
+
+    def bump_memory(self, ids) -> None:
+        """Record that these memories were just used — drives the HOT tier + ranking."""
+        ids = [int(i) for i in (ids or [])]
+        if not ids:
+            return
+        now = time.time()
+        qmarks = ",".join("?" * len(ids))
+        self._q(f"UPDATE memory SET hits=hits+1, last_hit=? WHERE id IN ({qmarks})",
+                tuple([now] + ids))
+
+    def retrieve_memory(self, query: str, limit: int = 8, small_set: int = 6) -> list[dict]:
+        """The memories worth giving the model for this message: every pinned fact,
+        plus the top lexical matches for `query`, ranked by relevance with a
+        use/recency boost. Small memory sets (<= small_set non-pinned) are returned
+        whole so behaviour matches the old "inject everything" for light users."""
+        now = time.time()
+        rows = [self._mem_row(r, now) for r in
+                self._q("SELECT * FROM memory WHERE archived=0").fetchall()]
+        pinned = [r for r in rows if r["pinned"]]
+        rest = [r for r in rows if not r["pinned"]]
+        qtok = _mem_tokens(query)
+        if not qtok or len(rest) <= small_set:
+            chosen = rest                      # nothing to rank against, or set is tiny
+        else:
+            scored = []
+            for r in rest:
+                mtok = _mem_tokens(r["text"])
+                if not mtok:
+                    continue
+                overlap = qtok & mtok
+                if not overlap:
+                    continue
+                base = len(overlap) + 0.25 * (len(overlap) - 1)
+                last_act = max(r.get("last_hit", 0), r.get("created_at", now))
+                recency = math.exp(-0.02 * max(0.0, (now - last_act) / 86400.0))
+                boost = 1.0 + 0.15 * min(int(r.get("hits", 0)), 10)
+                r = dict(r); r["score"] = round(base * boost * recency, 3)
+                scored.append(r)
+            scored.sort(key=lambda x: x["score"], reverse=True)
+            chosen = scored[: max(0, int(limit))]
+        # pinned always included, newest-first; relevant matches after
+        return pinned + [r for r in chosen if r["id"] not in {p["id"] for p in pinned}]
+
+    def decay_memory(self, cold_days: int = 30) -> int:
+        """Archive auto-extracted facts that were never used and have gone cold, so
+        the store self-prunes. Manual and pinned facts are never auto-archived."""
+        cutoff = time.time() - max(1, int(cold_days)) * 86400.0
+        cur = self._q(
+            "UPDATE memory SET archived=1 WHERE archived=0 AND pinned=0 AND hits=0 "
+            "AND source!='manual' AND created_at < ?", (cutoff,))
+        return cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+
+    def memory_stats(self) -> dict:
+        now = time.time()
+        rows = [self._mem_row(r, now) for r in
+                self._q("SELECT * FROM memory WHERE archived=0").fetchall()]
+        out = {"total": len(rows), "pinned": sum(1 for r in rows if r["pinned"]),
+               "hot": 0, "warm": 0, "cold": 0, "extracted": 0}
+        for r in rows:
+            out[r["tier"]] += 1
+            if r.get("source") != "manual":
+                out["extracted"] += 1
+        archived = self._q("SELECT count(*) AS n FROM memory WHERE archived=1").fetchone()
+        out["archived"] = archived["n"] if archived else 0
+        return out
 
     # clipboard history ----------------------------------------------
     def add_clip(self, text: str, max_items: int = 200) -> dict | None:

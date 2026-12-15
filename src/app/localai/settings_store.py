@@ -45,7 +45,7 @@ DEFAULTS = {
     },
     "network": {"block_outbound": True},
     "router": {"enabled": True},
-    "memory": {"enabled": True},
+    "memory": {"enabled": True, "retrieve": True, "max_inject": 8, "cold_days": 30},
     "remote": {"enabled": False, "bind": "tailscale", "port": 8765, "keep_awake": True},
     "assistant": {
         "persona_enabled": True, "name": "Jarvis", "address": "", "persona_text": "",

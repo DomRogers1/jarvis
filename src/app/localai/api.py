@@ -406,15 +406,16 @@ class Api:
         cache[folder] = (now + 30, text)   # 30s TTL
         return text
 
-    # --- memory -----------------------------------------------------------
-    def memory_list(self):
-        return self._store.list_memory()
+    # --- memory (v2: typed, retrieval-ranked, self-learning) --------------
+    def memory_list(self, include_archived: bool = False):
+        return self._store.list_memory(include_archived=bool(include_archived))
 
-    def memory_add(self, text: str):
-        return self._store.add_memory(text)
+    def memory_add(self, text: str, kind: str = "note", pinned: bool = False):
+        return self._store.add_memory(text, kind=kind, source="manual", pinned=bool(pinned))
 
-    def memory_update(self, mem_id, text: str):
-        self._store.update_memory(mem_id, text)
+    def memory_update(self, mem_id, text: str = None, kind: str = None,
+                      pinned=None, archived=None):
+        self._store.update_memory(mem_id, text=text, kind=kind, pinned=pinned, archived=archived)
         return True
 
     def memory_delete(self, mem_id):
@@ -425,14 +426,99 @@ class Api:
         self._store.clear_memory()
         return True
 
-    def _memory_system_prompt(self) -> str:
+    def memory_stats(self):
+        return self._store.memory_stats()
+
+    def memory_decay(self):
+        n = self._store.decay_memory(int(self._settings.get("memory", "cold_days", 30) or 30))
+        return {"ok": True, "archived": n}
+
+    # labels used both when injecting and (future) in the UI
+    _MEM_LABELS = {"preference": "preference", "security": "security note",
+                   "error": "known pitfall", "correction": "correction",
+                   "pattern": "workflow", "fact": "fact", "note": "note"}
+
+    def _memory_system_prompt(self, query: str = "") -> str:
         if not self._settings.get("memory", "enabled", True):
             return ""
-        facts = [m["text"] for m in self._store.list_memory() if m.get("text")]
-        if not facts:
+        if self._settings.get("memory", "retrieve", True):
+            limit = int(self._settings.get("memory", "max_inject", 8) or 8)
+            mems = self._store.retrieve_memory(query or "", limit=limit)
+        else:
+            mems = [m for m in self._store.list_memory() if m.get("text")]
+        if not mems:
             return ""
-        return ("The user has asked you to remember these facts about them. "
-                "Use them when relevant:\n" + "\n".join(f"- {f}" for f in facts))
+        self._store.bump_memory([m["id"] for m in mems])   # used = ranked higher next time
+        lines = [f"- ({self._MEM_LABELS.get(m.get('kind', 'note'), m.get('kind'))}) {m['text']}"
+                 for m in mems]
+        return ("The user has asked you to remember these things about them and their work. "
+                "Use any that are relevant to the current message; ignore the rest:\n"
+                + "\n".join(lines))
+
+    # -- learning memories from a conversation (user-triggered) ------------
+    _MEM_EXTRACT_SYS = (
+        "You distil durable memories from a chat for an offline personal assistant. "
+        "Return ONLY a JSON array (possibly empty). Each item: "
+        '{"kind": one of ["preference","fact","pattern","error","security","correction"], '
+        '"text": a short self-contained sentence}. '
+        "Save ONLY things worth recalling in future, unrelated chats: the user's stable "
+        "preferences, durable facts about them or their projects, reusable workflows/commands, "
+        "pitfalls and their fixes, security findings, and corrections the user made to you. "
+        "Do NOT save one-off questions, the answer you just gave, transient state, pleasantries, "
+        "or anything you are unsure is durable. Write each from the user's standpoint, "
+        "e.g. 'Prefers concise answers'. Max 8 items. If nothing qualifies, return []."
+    )
+
+    @staticmethod
+    def _parse_memories(text: str) -> list:
+        """Pull [{kind,text}] out of a model reply, tolerating fences/prose around the JSON."""
+        import re as _re
+        s = (text or "").strip()
+        if "```" in s:
+            s = _re.sub(r"^```[a-zA-Z]*\n?|```$", "", s.strip("`\n ")).strip()
+        start, end = s.find("["), s.rfind("]")
+        if start == -1 or end == -1 or end <= start:
+            return []
+        try:
+            data = json.loads(s[start:end + 1])
+        except Exception:
+            return []
+        out = []
+        for it in data if isinstance(data, list) else []:
+            if isinstance(it, dict):
+                t = str(it.get("text") or "").strip()
+                k = str(it.get("kind") or "fact").strip().lower()
+            elif isinstance(it, str):
+                t, k = it.strip(), "fact"
+            else:
+                continue
+            if t:
+                out.append({"kind": k, "text": t})
+        return out[:8]
+
+    def memory_learn(self, chat_id: str):
+        """Read a chat and save the durable facts worth remembering. One local-model
+        pass; runs only when the user asks (button), so it never competes with a scan."""
+        if not self._settings.get("memory", "enabled", True):
+            return {"ok": False, "error": "Memory is turned off."}
+        history = self._store.messages(chat_id) if chat_id else []
+        convo = [h for h in history if h["role"] in ("user", "assistant") and h.get("content")]
+        if not convo:
+            return {"ok": False, "error": "This chat has nothing to learn from yet."}
+        transcript = "\n\n".join(f"{h['role'].upper()}: {h['content']}" for h in convo)
+        res = self._sec_llm("Chat transcript:\n\n" + self._sec_clip(transcript, 7000) +
+                            "\n\nExtract the durable memories as the JSON array.", 0.2)
+        if not res.get("ok"):
+            return {"ok": False, "error": res.get("error", "The model could not be reached.")}
+        items = self._parse_memories(res["text"])
+        if not items:
+            return {"ok": True, "added": 0, "items": [], "note": "Nothing new worth saving."}
+        added = []
+        for it in items:
+            row = self._store.add_memory(it["text"], kind=it["kind"], source="extracted")
+            if row and row.get("id") not in {a.get("id") for a in added}:
+                added.append(row)
+        return {"ok": True, "added": len(added), "items": added}
 
     def _persona_prompt(self) -> str:
         a = self._assistant
@@ -1660,7 +1746,7 @@ class Api:
                         "read its output, fix whatever makes it fail, and only say TASK COMPLETE once "
                         "it passes — it will be run to check you before the task is accepted.")
                 msgs = self._build_messages(
-                    [agent.system_prompt(allowed), self._memory_system_prompt(),
+                    [agent.system_prompt(allowed), self._memory_system_prompt(last_user),
                      self._project_context(pinned), goal_part, auto_part, verify_part],
                     history, turn_ctx)
 
@@ -1879,7 +1965,7 @@ class Api:
                 persona_sys = persona.get("system", "") if persona else ""
                 msgs = self._build_messages(
                     [self._persona_prompt(), persona_sys, prof.get("system_prompt"),
-                     self._memory_system_prompt(), self._project_context(folder),
+                     self._memory_system_prompt(last_user), self._project_context(folder),
                      self._rag_context(folder, last_user)],
                     history, ctx_future.result())
                 if image:

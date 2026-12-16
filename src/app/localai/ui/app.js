@@ -682,54 +682,123 @@
     return true;
   }
 
-  // ---- readable text / code files (drag-drop, paperclip, staged on the composer) ----
-  const TEXT_EXT = new Set(("txt text md markdown rst json jsonl ndjson csv tsv tab log yaml yml toml ini cfg conf config " +
-    "xml html htm css scss sass less js mjs cjs jsx ts tsx vue svelte py pyw rb go rs java kt swift c h cc cpp hpp cxx cs " +
-    "php pl pm lua sh bash zsh fish ps1 psm1 bat cmd sql graphql gql env properties gradle make cmake dockerfile gitignore " +
-    "gitattributes editorconfig diff patch tex srt vtt").split(" "));
-  const TEXT_NAME = new Set(["dockerfile", "makefile", "license", "readme", "changelog", ".gitignore", ".env", ".gitattributes", ".editorconfig"]);
-  const MAX_FILE_BYTES = 400000, MAX_FILES = 10, MAX_TOTAL_BYTES = 1200000;
+  // ---- readable files (drag-drop / paperclip): text, code, and the text inside archives ----
+  const MAX_FILE_BYTES = 400000, MAX_FILES = 10, MAX_TOTAL_BYTES = 1200000, MAX_ARCHIVE_BYTES = 30000000;
 
-  function looksTextual(file) {
-    const type = file.type || "";
-    if (type.startsWith("image/")) return false;
-    if (type.startsWith("text/") || /json|xml|javascript|typescript|yaml|csv|x-sh/.test(type)) return true;
-    const name = (file.name || "").toLowerCase();
-    if (TEXT_NAME.has(name)) return true;
-    const ext = name.includes(".") ? name.split(".").pop() : "";
-    if (TEXT_EXT.has(ext)) return true;
-    return !type && !ext && file.size <= 64000;   // small, typeless, no extension → likely notes/config
-  }
-  function fileToText(file) {
-    return new Promise((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => resolve(String(r.result || ""));
-      r.onerror = reject;
-      r.readAsText(file);
-    });
-  }
   const pendingBytes = () => (S.pendingFiles || []).reduce((n, f) => n + f.bytes, 0);
-
-  async function handleTextFile(file) {
-    if (!file) return true;
-    S.pendingFiles = S.pendingFiles || [];
-    if (S.pendingFiles.length >= MAX_FILES) { toast(`You can attach up to ${MAX_FILES} files at once`, true); return true; }
-    if (file.size > MAX_FILE_BYTES) { toast(`"${file.name}" is too big to read inline (max ${Math.round(MAX_FILE_BYTES / 1000)} KB)`, true); return true; }
-    let text;
-    try { text = await fileToText(file); } catch { toast(`Could not read "${file.name}"`, true); return true; }
-    if (text.indexOf("\u0000") !== -1) { toast(`"${file.name}" looks binary — only text or code files can be read`, true); return true; }
-    if (pendingBytes() + text.length > MAX_TOTAL_BYTES) { toast("Those files are too large in total — remove one first", true); return true; }
-    S.pendingFiles.push({ name: file.name || "file", text, bytes: text.length, lines: text ? text.split("\n").length : 0 });
-    renderAttach();
-    $("#input").focus();
-    return true;
+  // Decode bytes as UTF-8 text, or return null if they look binary (a NUL in the first 8 KB).
+  function decodeTextual(u8) {
+    const n = Math.min(u8.length, 8192);
+    for (let i = 0; i < n; i++) if (u8[i] === 0) return null;
+    try { return new TextDecoder("utf-8", { fatal: false }).decode(u8); } catch { return null; }
   }
-  // Route a dropped / attached file to the image (vision) path or the text path.
+  // Add one text item to the composer tray. Returns ok | limit | big | total.
+  function stageFile(name, text) {
+    if ((S.pendingFiles || []).length >= MAX_FILES) return "limit";
+    if (text.length > MAX_FILE_BYTES) return "big";
+    if (pendingBytes() + text.length > MAX_TOTAL_BYTES) return "total";
+    S.pendingFiles.push({ name, text, bytes: text.length, lines: text ? text.split("\n").length : 0 });
+    return "ok";
+  }
+  async function handleTextFile(file) {
+    S.pendingFiles = S.pendingFiles || [];
+    if (file.size > MAX_FILE_BYTES) { toast(`"${file.name}" is too big to read inline (max ${Math.round(MAX_FILE_BYTES / 1000)} KB)`, true); return; }
+    let u8;
+    try { u8 = new Uint8Array(await file.arrayBuffer()); } catch { toast(`Could not read "${file.name}"`, true); return; }
+    const text = decodeTextual(u8);
+    if (text === null) { toast(`"${file.name}" isn't text — Jarvis reads text, code and images, or the text inside a .zip`, true); return; }
+    const r = stageFile(file.name || "file", text);
+    if (r === "limit") toast(`You can attach up to ${MAX_FILES} files at once`, true);
+    else if (r === "total") toast("Those files are too large in total — remove one first", true);
+    else { renderAttach(); $("#input").focus(); }
+  }
+
+  // ---- ZIP / Office archives: pull the text entries out, in the window, no upload, no path ----
+  async function inflateRaw(bytes) {
+    const ds = new DecompressionStream("deflate-raw");
+    const stream = new Response(new Blob([bytes])).body.pipeThrough(ds);
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  async function unzip(buf) {
+    const dv = new DataView(buf), u8 = new Uint8Array(buf);
+    let eocd = -1;
+    for (let i = u8.length - 22; i >= 0 && i >= u8.length - 22 - 65536; i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }   // End Of Central Directory
+    }
+    if (eocd < 0) throw new Error("not a zip");
+    const count = dv.getUint16(eocd + 10, true);
+    let p = dv.getUint32(eocd + 16, true);
+    const meta = [];
+    for (let n = 0; n < count && p + 46 <= u8.length; n++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) break;                  // central directory header
+      meta.push({
+        method: dv.getUint16(p + 10, true),
+        compSize: dv.getUint32(p + 20, true),
+        localOff: dv.getUint32(p + 42, true),
+        name: new TextDecoder().decode(u8.subarray(p + 46, p + 46 + dv.getUint16(p + 28, true))),
+      });
+      p += 46 + dv.getUint16(p + 28, true) + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+    }
+    const out = [];
+    for (const e of meta) {
+      if (e.name.endsWith("/") || e.name.startsWith("__MACOSX/")) continue;
+      try {
+        const lh = e.localOff;
+        if (dv.getUint32(lh, true) !== 0x04034b50) continue;            // local file header
+        const dataStart = lh + 30 + dv.getUint16(lh + 26, true) + dv.getUint16(lh + 28, true);
+        const comp = u8.subarray(dataStart, dataStart + e.compSize);
+        let data;
+        if (e.method === 0) data = comp;                                // stored
+        else if (e.method === 8) data = await inflateRaw(comp);         // deflate
+        else continue;
+        out.push({ name: e.name, data });
+      } catch { /* skip an entry we can't inflate */ }
+    }
+    return out;
+  }
+  async function handleArchive(file, buf) {
+    let entries;
+    try { entries = await unzip(buf); }
+    catch { toast(`Could not open "${file.name}"`, true); return; }
+    const base = file.name || "archive.zip";
+    let added = 0, skipped = 0, stop = "";
+    for (const e of entries) {
+      const text = decodeTextual(e.data);
+      if (text === null) { skipped++; continue; }
+      const r = stageFile(`${base} ▸ ${e.name}`, text);
+      if (r === "ok") added++;
+      else if (r === "big") skipped++;
+      else { stop = r; break; }    // limit / total reached
+    }
+    renderAttach();
+    if (added) {
+      let msg = `Read ${added} text file${added > 1 ? "s" : ""} from "${base}"`;
+      if (skipped) msg += ` · skipped ${skipped} non-text`;
+      if (stop === "limit") msg += ` · stopped at ${MAX_FILES} files`;
+      if (stop === "total") msg += " · size limit reached";
+      toast(msg);
+      $("#input").focus();
+    } else {
+      toast(`No readable text found in "${base}"`, true);
+    }
+  }
+
+  // Route a dropped / attached file: images → vision, zip-family → extract text, else read as text.
   async function handleFile(file) {
     if (!file) return;
+    S.pendingFiles = S.pendingFiles || [];
     if (file.type && file.type.startsWith("image/")) { await handleImageFile(file); return; }
-    if (looksTextual(file)) { await handleTextFile(file); return; }
-    toast(`Can't read "${file.name || "that file"}" — attach an image or a text/code file`, true);
+    let head;
+    try { head = new Uint8Array(await file.slice(0, 4).arrayBuffer()); } catch { head = new Uint8Array(); }
+    const zipMagic = head.length >= 4 && head[0] === 0x50 && head[1] === 0x4B
+      && (head[2] === 3 || head[2] === 5 || head[2] === 7) && (head[3] === 4 || head[3] === 6 || head[3] === 8);
+    if (zipMagic) {
+      if (typeof DecompressionStream === "undefined") { toast("This build can't open archives — drop the files from inside it instead", true); return; }
+      if (file.size > MAX_ARCHIVE_BYTES) { toast(`"${file.name}" is too large to open (max ${Math.round(MAX_ARCHIVE_BYTES / 1e6)} MB)`, true); return; }
+      await handleArchive(file, await file.arrayBuffer());
+      return;
+    }
+    await handleTextFile(file);
   }
   // Fold staged files into the message as delimited blocks the model reads (the chat
   // bubble renders these collapsed — see userBubble).

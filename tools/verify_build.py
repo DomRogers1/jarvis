@@ -167,8 +167,9 @@ checks = {
                                      and V("localai.api", "crystallize_scan", "crystallize_accept", "_llm_oneshot")
                                      and V("localai.settings_store", "crystallize_min")
                                      and has_text("sections/skills.js", "crystallize_scan", "crystallize_accept"),
-    "49 drag-and-drop files to read": has_text("app.js", "pendingFiles", "handleTextFile", "handleFile", "buildAttachedText", "userBubble")
-                                     and has_text("index.html", "multiple")
+    "49 drag-and-drop files to read (+zip)": has_text("app.js", "pendingFiles", "handleTextFile", "handleFile",
+                                        "buildAttachedText", "userBubble", "unzip", "handleArchive", "decodeTextual")
+                                     and has_text("index.html", "multiple", ".zip")
                                      and has_text("app.css", "attached-file", "file-chip"),
     "34 JARVIS persona + boot greeting":     V("localai.assistant", "AssistantHub", "persona_prompt", "greeting")
                                              and V("localai.api", "_persona_prompt", "assistant_status")

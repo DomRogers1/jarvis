@@ -186,9 +186,12 @@ PRESETS = [
     # experts on GPU while staying clear of the spill cliff (which hits at 11).
     # Threads = physical cores (the default): 8 vs llama.cpp's 16 measured prompt reading
     # 340 -> 731 tok/s and generation 41 -> 48 tok/s on a 5K-token prompt (2026-12-06).
+    # Context raised 32K -> 64K (2026-12-16): the KV cache went q8_0 -> q4_0, which halves
+    # per-token KV, so 64K at q4_0 costs ~the same VRAM as 32K at q8_0 -- the n_cpu_moe=14
+    # tuning and spill margin below still hold, and it matches the proven load-qwen4 64K config.
     ("qwen4-35b-a3b", {"display_name": "Qwen4 35B-A3B", "tags": ["coding", "general"],
-                       "temperature": 1.0, "top_p": 0.95, "ctx": 32768,
-                       "kv_cache_type": "q8_0", "n_gpu_layers": 999, "n_cpu_moe": 14,
+                       "temperature": 1.0, "top_p": 0.95, "ctx": 65536,
+                       "kv_cache_type": "q4_0", "n_gpu_layers": 999, "n_cpu_moe": 14,
                        "extra_args": "--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU "
                                      "--top-k 20 --min-p 0.0 --spec-type draft-mtp --spec-draft-n-max 2"}),
     # Qwen3-Coder-Next 80B-A3B (qwen3next arch, 48 layers, 512 experts/10 active, ~3B active).

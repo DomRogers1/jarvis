@@ -263,8 +263,11 @@ class LlamaServer:
             except Exception:
                 detail = str(getattr(e, "reason", "") or "")
             if e.code == 400 and "context size" in detail.lower():
-                raise ServerError("This conversation is too long for the model's context "
-                                  "window. Start a new chat to continue.") from e
+                raise ServerError(
+                    "This is too large for the model's context window. If you attached files, "
+                    "unzip the archive and pin the folder (the folder button) so Jarvis reads "
+                    "files on demand, or attach fewer files — a single message over the limit "
+                    "won't fit in a new chat either. Otherwise, start a new chat to continue.") from e
             raise ServerError(f"The model server rejected the request: {detail or e}".strip()) from e
         except urllib.error.URLError as e:
             if cancel.is_set():
@@ -278,7 +281,8 @@ class LlamaServer:
             if cancel.is_set():
                 yield "done", timings
                 return
-            raise ServerError("The model connection dropped mid-reply — the conversation "
-                              "may have filled the model's context window. Start a new chat "
-                              "or send a shorter message.") from e
+            raise ServerError(
+                "The model connection dropped mid-reply — the conversation may have filled the "
+                "model's context window. Pin a folder instead of attaching large files, send a "
+                "shorter message, or start a new chat.") from e
         yield "done", timings

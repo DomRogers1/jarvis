@@ -20,6 +20,7 @@
     personas: [],
     chatFolder: "",       // project folder pinned to the open chat ("" = none)
     handsFree: false,     // hands-free voice conversation mode
+    pendingFiles: [],     // readable text/code files staged on the composer
   };
 
   // ---------------- markdown ----------------
@@ -334,6 +335,31 @@
       streaming ? null : metaLine(m.meta || {}, isLast));
   }
 
+  // Render a user message: plain text, but any [attached-file] blocks become collapsible sections.
+  function userBubble(content) {
+    const bubble = el("div", { class: "bubble" });
+    content = content || "";
+    const re = /\[attached-file name="([^"]*)"\]\n([\s\S]*?)\n\[\/attached-file\]/g;
+    let last = 0, mm, any = false;
+    while ((mm = re.exec(content))) {
+      any = true;
+      const pre = content.slice(last, mm.index).replace(/\n+$/, "");
+      if (pre.trim()) bubble.append(el("span", { class: "utext", text: pre }));
+      const body = mm[2] || "";
+      const lines = body ? body.split("\n").length : 0;
+      const det = el("details", { class: "attached-file" },
+        el("summary", {}, el("span", { text: "📄 " + (mm[1] || "file") }),
+          el("span", { class: "file-meta", text: ` · ${lines} ln` })));
+      const pre2 = el("pre", {}); pre2.textContent = body; det.append(pre2);
+      bubble.append(det);
+      last = re.lastIndex;
+    }
+    if (!any) { bubble.textContent = content; return bubble; }
+    const tail = content.slice(last).replace(/^\n+/, "");
+    if (tail.trim()) bubble.append(el("span", { class: "utext", text: tail }));
+    return bubble;
+  }
+
   function renderMessages() {
     const box = $("#messages");
     box.replaceChildren();
@@ -349,7 +375,7 @@
     for (const m of S.messages) {
       if (m.role === "user") {
         box.append(el("div", { class: "msg user" }, el("div", { class: "role", text: "You" }),
-          el("div", { class: "bubble", text: m.content })));
+          userBubble(m.content)));
       } else if (m.role === "assistant") {
         box.append(assistantNode(m, m === lastAsst && S.messages[S.messages.length - 1] === m));
       }
@@ -391,15 +417,19 @@
 
   async function send(agentOverride) {
     const input = $("#input");
-    const text = input.value.trim();
+    const typed = input.value.trim();
     if (S.busy) return;
     // An attached image goes with the typed question (no text needed — defaults to a general ask).
     if (S.pendingImage) {
       input.value = ""; autosize(); updateRouteHint();
-      await sendWithImage(text);
+      await sendWithImage(typed);
       return;
     }
-    if (!text) return;
+    const files = S.pendingFiles || [];
+    if (!typed && !files.length) return;
+    // Staged files are folded into the message as delimited blocks; the bubble shows them collapsed.
+    const text = files.length ? buildAttachedText(typed, files) : typed;
+    if (files.length) clearPendingFiles();
     if (!S.chatId) {
       const c = await api.create_chat();
       S.chatId = c.id;
@@ -586,26 +616,37 @@
   }
   // Stage an image on the composer so you can type a question and send both together,
   // instead of firing a fixed prompt the moment an image is attached.
-  function clearPendingImage() {
-    S.pendingImage = null; S.pendingImageNoun = null;
-    const wrap = $("#attach-preview");
-    if (wrap) { wrap.hidden = true; wrap.replaceChildren(); }
-  }
+  function clearPendingImage() { S.pendingImage = null; S.pendingImageNoun = null; renderAttach(); }
+  function clearPendingFiles() { S.pendingFiles = []; renderAttach(); }
+  function removePendingFile(i) { (S.pendingFiles || []).splice(i, 1); renderAttach(); }
   function attachImage(dataUrl, noun) {
     if (!dataUrl) return;
     S.pendingImage = dataUrl;
     S.pendingImageNoun = noun || "image";
-    const wrap = $("#attach-preview");
-    if (wrap) {
-      wrap.replaceChildren(
-        el("img", { src: dataUrl, class: "attach-thumb", alt: S.pendingImageNoun }),
-        el("span", { class: "attach-label",
-          text: (noun === "screenshot" ? "Screenshot" : "Image") + " attached — type your question, then Send." }),
-        el("button", { class: "attach-remove", title: "Remove image", text: "×",
-          onclick: clearPendingImage }));
-      wrap.hidden = false;
-    }
+    renderAttach();
     $("#input").focus();
+  }
+  // Draw the composer attachment tray: the staged image (if any) plus a chip per staged file.
+  function renderAttach() {
+    const wrap = $("#attach-preview");
+    if (!wrap) return;
+    wrap.replaceChildren();
+    const files = S.pendingFiles || [];
+    if (!S.pendingImage && !files.length) { wrap.hidden = true; return; }
+    if (S.pendingImage) {
+      wrap.append(
+        el("img", { src: S.pendingImage, class: "attach-thumb", alt: S.pendingImageNoun || "image" }),
+        el("span", { class: "attach-label",
+          text: (S.pendingImageNoun === "screenshot" ? "Screenshot" : "Image") + " attached — type your question, then Send." }),
+        el("button", { class: "attach-remove", title: "Remove image", text: "×", onclick: clearPendingImage }));
+    }
+    files.forEach((f, i) => wrap.append(
+      el("span", { class: "file-chip", title: `${f.name} · ${f.lines} lines` },
+        el("span", { class: "file-ico", text: "📄" }),
+        el("span", { class: "file-name", text: f.name }),
+        el("span", { class: "file-meta", text: `${f.lines} ln` }),
+        el("button", { class: "file-x", title: "Remove", text: "×", onclick: () => removePendingFile(i) }))));
+    wrap.hidden = false;
   }
   // Send the staged image together with the typed question.
   async function sendWithImage(text) {
@@ -639,6 +680,64 @@
     try { attachImage(await fileToDataUrl(file), "image"); }
     catch { toast("Could not read that image", true); }
     return true;
+  }
+
+  // ---- readable text / code files (drag-drop, paperclip, staged on the composer) ----
+  const TEXT_EXT = new Set(("txt text md markdown rst json jsonl ndjson csv tsv tab log yaml yml toml ini cfg conf config " +
+    "xml html htm css scss sass less js mjs cjs jsx ts tsx vue svelte py pyw rb go rs java kt swift c h cc cpp hpp cxx cs " +
+    "php pl pm lua sh bash zsh fish ps1 psm1 bat cmd sql graphql gql env properties gradle make cmake dockerfile gitignore " +
+    "gitattributes editorconfig diff patch tex srt vtt").split(" "));
+  const TEXT_NAME = new Set(["dockerfile", "makefile", "license", "readme", "changelog", ".gitignore", ".env", ".gitattributes", ".editorconfig"]);
+  const MAX_FILE_BYTES = 400000, MAX_FILES = 10, MAX_TOTAL_BYTES = 1200000;
+
+  function looksTextual(file) {
+    const type = file.type || "";
+    if (type.startsWith("image/")) return false;
+    if (type.startsWith("text/") || /json|xml|javascript|typescript|yaml|csv|x-sh/.test(type)) return true;
+    const name = (file.name || "").toLowerCase();
+    if (TEXT_NAME.has(name)) return true;
+    const ext = name.includes(".") ? name.split(".").pop() : "";
+    if (TEXT_EXT.has(ext)) return true;
+    return !type && !ext && file.size <= 64000;   // small, typeless, no extension → likely notes/config
+  }
+  function fileToText(file) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ""));
+      r.onerror = reject;
+      r.readAsText(file);
+    });
+  }
+  const pendingBytes = () => (S.pendingFiles || []).reduce((n, f) => n + f.bytes, 0);
+
+  async function handleTextFile(file) {
+    if (!file) return true;
+    S.pendingFiles = S.pendingFiles || [];
+    if (S.pendingFiles.length >= MAX_FILES) { toast(`You can attach up to ${MAX_FILES} files at once`, true); return true; }
+    if (file.size > MAX_FILE_BYTES) { toast(`"${file.name}" is too big to read inline (max ${Math.round(MAX_FILE_BYTES / 1000)} KB)`, true); return true; }
+    let text;
+    try { text = await fileToText(file); } catch { toast(`Could not read "${file.name}"`, true); return true; }
+    if (text.indexOf("\u0000") !== -1) { toast(`"${file.name}" looks binary — only text or code files can be read`, true); return true; }
+    if (pendingBytes() + text.length > MAX_TOTAL_BYTES) { toast("Those files are too large in total — remove one first", true); return true; }
+    S.pendingFiles.push({ name: file.name || "file", text, bytes: text.length, lines: text ? text.split("\n").length : 0 });
+    renderAttach();
+    $("#input").focus();
+    return true;
+  }
+  // Route a dropped / attached file to the image (vision) path or the text path.
+  async function handleFile(file) {
+    if (!file) return;
+    if (file.type && file.type.startsWith("image/")) { await handleImageFile(file); return; }
+    if (looksTextual(file)) { await handleTextFile(file); return; }
+    toast(`Can't read "${file.name || "that file"}" — attach an image or a text/code file`, true);
+  }
+  // Fold staged files into the message as delimited blocks the model reads (the chat
+  // bubble renders these collapsed — see userBubble).
+  const ATTACH_OPEN = n => `[attached-file name="${String(n).replace(/"/g, "'")}"]`;
+  const ATTACH_CLOSE = "[/attached-file]";
+  function buildAttachedText(typed, files) {
+    const head = typed || (files.length > 1 ? "Please read the attached files." : "Please read the attached file.");
+    return [head, ...files.map(f => `${ATTACH_OPEN(f.name)}\n${f.text}\n${ATTACH_CLOSE}`)].join("\n\n");
   }
 
   // ---------------- settings ----------------
@@ -730,9 +829,9 @@
     $("#attach-btn").addEventListener("click", () => $("#attach-input").click());
     $("#folder-btn").addEventListener("click", pinFolder);
     $("#attach-input").addEventListener("change", async e => {
-      const f = e.target.files && e.target.files[0];
+      const files = e.target.files ? Array.from(e.target.files) : [];
       e.target.value = "";
-      if (f) await handleImageFile(f);
+      for (const f of files) await handleFile(f);
     });
     // Paste an image straight into the chat box
     $("#input").addEventListener("paste", async e => {
@@ -745,14 +844,16 @@
         }
       }
     });
-    // Drag an image file onto the composer
-    const composer = $("#composer");
-    composer.addEventListener("dragover", e => { e.preventDefault(); composer.classList.add("drop"); });
-    composer.addEventListener("dragleave", () => composer.classList.remove("drop"));
-    composer.addEventListener("drop", async e => {
-      e.preventDefault(); composer.classList.remove("drop");
-      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f) await handleImageFile(f);
+    // Drag files anywhere onto the chat area — images go to vision, text/code files are read.
+    const dropZone = $("#main"), composer = $("#composer");
+    const showDrop = on => { if (composer) composer.classList.toggle("drop", on); };
+    const hasFiles = e => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files"));
+    dropZone.addEventListener("dragover", e => { if (hasFiles(e)) { e.preventDefault(); showDrop(true); } });
+    dropZone.addEventListener("dragleave", e => { if (!e.relatedTarget) showDrop(false); });
+    dropZone.addEventListener("drop", async e => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); showDrop(false);
+      for (const f of Array.from(e.dataTransfer.files)) await handleFile(f);
     });
     refreshAgentButton();
     refreshVisionButton();

@@ -641,10 +641,10 @@
         el("button", { class: "attach-remove", title: "Remove image", text: "×", onclick: clearPendingImage }));
     }
     files.forEach((f, i) => wrap.append(
-      el("span", { class: "file-chip", title: `${f.name} · ${f.lines} lines` },
-        el("span", { class: "file-ico", text: "📄" }),
+      el("span", { class: "file-chip", title: f.archive ? `${f.name}\n${f.count} text files` : `${f.name} · ${f.lines} lines` },
+        el("span", { class: "file-ico", text: f.archive ? "📦" : "📄" }),
         el("span", { class: "file-name", text: f.name }),
-        el("span", { class: "file-meta", text: `${f.lines} ln` }),
+        el("span", { class: "file-meta", text: f.archive ? `${f.count} files` : `${f.lines} ln` }),
         el("button", { class: "file-x", title: "Remove", text: "×", onclick: () => removePendingFile(i) }))));
     wrap.hidden = false;
   }
@@ -756,31 +756,31 @@
     }
     return out;
   }
+  // A whole archive becomes ONE staged item (one chip), holding its text entries.
   async function handleArchive(file, buf) {
     let entries;
     try { entries = await unzip(buf); }
     catch { toast(`Could not open "${file.name}"`, true); return; }
     const base = file.name || "archive.zip";
-    let added = 0, skipped = 0, stop = "";
+    const picked = [];
+    let total = 0, skipped = 0, truncated = false;
     for (const e of entries) {
+      if (picked.length >= 300) { truncated = true; break; }      // sanity guard
       const text = decodeTextual(e.data);
-      if (text === null) { skipped++; continue; }
-      const r = stageFile(`${base} ▸ ${e.name}`, text);
-      if (r === "ok") added++;
-      else if (r === "big") skipped++;
-      else { stop = r; break; }    // limit / total reached
+      if (text === null || text.length > MAX_FILE_BYTES) { skipped++; continue; }   // binary / oversized
+      if (total + text.length > MAX_TOTAL_BYTES) { truncated = true; break; }
+      picked.push({ name: e.name, text, lines: text ? text.split("\n").length : 0 });
+      total += text.length;
     }
+    if (!picked.length) { toast(`No readable text found in "${base}"`, true); return; }
+    S.pendingFiles = S.pendingFiles || [];
+    S.pendingFiles.push({ archive: true, name: base, entries: picked, count: picked.length, bytes: total });
     renderAttach();
-    if (added) {
-      let msg = `Read ${added} text file${added > 1 ? "s" : ""} from "${base}"`;
-      if (skipped) msg += ` · skipped ${skipped} non-text`;
-      if (stop === "limit") msg += ` · stopped at ${MAX_FILES} files`;
-      if (stop === "total") msg += " · size limit reached";
-      toast(msg);
-      $("#input").focus();
-    } else {
-      toast(`No readable text found in "${base}"`, true);
-    }
+    $("#input").focus();
+    let msg = `Read ${picked.length} text file${picked.length > 1 ? "s" : ""} from "${base}"`;
+    if (skipped) msg += ` · skipped ${skipped} non-text`;
+    if (truncated) msg += " · trimmed to fit";
+    toast(msg);
   }
 
   // Route a dropped / attached file: images → vision, zip-family → extract text, else read as text.
@@ -806,8 +806,16 @@
   const ATTACH_OPEN = n => `[attached-file name="${String(n).replace(/"/g, "'")}"]`;
   const ATTACH_CLOSE = "[/attached-file]";
   function buildAttachedText(typed, files) {
-    const head = typed || (files.length > 1 ? "Please read the attached files." : "Please read the attached file.");
-    return [head, ...files.map(f => `${ATTACH_OPEN(f.name)}\n${f.text}\n${ATTACH_CLOSE}`)].join("\n\n");
+    const single = files.length === 1 && !files[0].archive;
+    const head = typed || (single ? "Please read the attached file." : "Please read the attached files.");
+    const blocks = files.map(f => {
+      if (f.archive) {
+        const body = f.entries.map(e => `===== ${e.name} =====\n${e.text}`).join("\n\n");
+        return `${ATTACH_OPEN(`${f.name} (${f.count} files)`)}\n${body}\n${ATTACH_CLOSE}`;
+      }
+      return `${ATTACH_OPEN(f.name)}\n${f.text}\n${ATTACH_CLOSE}`;
+    });
+    return [head, ...blocks].join("\n\n");
   }
 
   // ---------------- settings ----------------

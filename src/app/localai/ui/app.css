@@ -9,6 +9,7 @@
   --text-3: #6f6f80;
   --accent: #8b5cf6;
   --accent-2: #a78bfa;
+  --accent-rgb: 139, 92, 246;
   --accent-bg: rgba(139, 92, 246, 0.16);
   --danger: #ef4444;
   --ok: #34d399;
@@ -106,6 +107,56 @@ details.attached-file pre { margin: 0; padding: 10px 12px; border-top: 1px solid
 .msg .status { color: var(--text-3); font-style: italic; }
 .welcome { max-width: 620px; margin: 14vh auto 0; text-align: center; color: var(--text-2); }
 .welcome h1 { font-weight: 600; color: var(--text); font-size: 26px; margin-bottom: 6px; }
+
+/* reactor welcome */
+.welcome.reactor-welcome { max-width: 620px; margin: 9vh auto 0; display: flex; flex-direction: column;
+  align-items: center; text-align: center; position: relative; }
+.reactor-welcome .rings { position: absolute; width: 440px; height: 440px; border-radius: 50%; opacity: .22;
+  top: -34px; left: 50%; transform: translateX(-50%); pointer-events: none;
+  background:
+    radial-gradient(circle, transparent 40%, rgba(var(--accent-rgb), .12) 41%, transparent 43%),
+    radial-gradient(circle, transparent 56%, rgba(var(--accent-rgb), .09) 57%, transparent 59%),
+    radial-gradient(circle, transparent 72%, rgba(var(--accent-rgb), .06) 73%, transparent 75%); }
+.reactor-welcome .reactor-wrap { z-index: 1; line-height: 0; }
+.reactor-welcome .reactor { width: 60px; height: 60px; margin-bottom: 12px;
+  animation: reactor-spin 16s linear infinite; filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), .7)); }
+.reactor-welcome .welcome-greet { font-weight: 600; font-size: 28px; margin: 0; z-index: 1;
+  background: linear-gradient(90deg, var(--text), var(--accent-2));
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+.reactor-welcome .welcome-sub { font-size: 13.5px; color: var(--text-2); margin: 6px 0 0; z-index: 1; }
+.welcome-sys { display: flex; gap: 9px; margin-top: 16px; flex-wrap: wrap; justify-content: center; z-index: 1; }
+.welcome-pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 99px;
+  font-size: 12px; color: var(--text-2); background: var(--bg-2); border: 1px solid var(--border); }
+.welcome-pill .wp-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 7px var(--accent); }
+.welcome-pill .wp-dot.gold { background: var(--warn); box-shadow: 0 0 7px var(--warn);
+  animation: welcome-pulse 2.4s ease-in-out infinite; }
+.welcome-chips { display: grid; grid-template-columns: repeat(2, 1fr); gap: 11px; margin-top: 26px;
+  width: 540px; max-width: 92vw; z-index: 1; }
+.welcome-card { display: flex; align-items: center; gap: 12px; padding: 13px 15px; border-radius: 12px;
+  background: var(--bg-2); border: 1px solid var(--border); cursor: pointer; text-align: left; }
+.welcome-card:hover { border-color: rgba(var(--accent-rgb), .5); box-shadow: 0 0 16px rgba(var(--accent-rgb), .14); }
+.welcome-card .wc-ico { width: 34px; height: 34px; flex: none; display: grid; place-items: center;
+  border-radius: 9px; color: var(--accent); background: rgba(var(--accent-rgb), .12);
+  border: 1px solid rgba(var(--accent-rgb), .25); }
+.welcome-card .wc-ico .ico { width: 19px; height: 19px; }
+.welcome-card .wc-t { font-size: 13px; color: var(--text); font-weight: 600; }
+.welcome-card .wc-d { font-size: 11px; color: var(--text-3); margin-top: 2px; }
+@keyframes reactor-spin { to { transform: rotate(360deg); } }
+@keyframes welcome-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+
+/* accent swatches (Appearance settings) */
+.accent-swatches { display: flex; gap: 12px; flex-wrap: wrap; }
+.accent-sw { width: 32px; height: 32px; border-radius: 50%; cursor: pointer; padding: 0;
+  border: 2px solid transparent; background: var(--sw); position: relative; }
+.accent-sw:hover { border-color: var(--border); }
+.accent-sw.on { border-color: var(--text); }
+.accent-sw.on::after { content: ""; position: absolute; inset: 0; margin: auto; width: 8px; height: 8px;
+  border-radius: 50%; background: #fff; }
+
+/* accent glow accents */
+.btn.primary { box-shadow: 0 0 15px rgba(var(--accent-rgb), .25); }
+.mode-switch .mode-opt.active { box-shadow: 0 0 12px rgba(var(--accent-rgb), .22); }
 
 /* markdown */
 .md { word-wrap: break-word; }

@@ -38,6 +38,7 @@ _BUILTIN_CODER = {
 
 DEFAULTS = {
     "general": {"server_port": 8765, "theme": "dark", "idle_unload_min": 10},
+    "appearance": {"accent": "purple"},   # accent colour key (see ACCENTS in app.js)
     "models": {
         "scan_folders": [str(paths.DEFAULT_MODELS_DIR)],
         "profiles": {},

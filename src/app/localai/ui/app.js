@@ -69,6 +69,27 @@
   const ICON_EDIT = '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/>';
   const ICON_DEL = '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>';
 
+  // Accent palette for the Appearance setting. Each entry carries the three CSS vars the whole
+  // UI runs on, plus an rgb triple for glows (rgba(var(--accent-rgb), …)). Purple is the default.
+  const ACCENTS = {
+    purple: { label: "Purple", c: "#8b5cf6", c2: "#a78bfa", rgb: "139, 92, 246" },
+    blue:   { label: "Blue",   c: "#5b8def", c2: "#93b4ff", rgb: "91, 141, 239" },
+    cyan:   { label: "Cyan",   c: "#22d3ee", c2: "#67e8f9", rgb: "34, 211, 238" },
+    teal:   { label: "Teal",   c: "#2dd4bf", c2: "#5eead4", rgb: "45, 212, 191" },
+    green:  { label: "Green",  c: "#4ade80", c2: "#86efac", rgb: "74, 222, 128" },
+    gold:   { label: "Gold",   c: "#f0b429", c2: "#f7d070", rgb: "240, 180, 41" },
+    pink:   { label: "Pink",   c: "#ec6ea5", c2: "#f4a6c6", rgb: "236, 110, 165" },
+    red:    { label: "Red",    c: "#f87171", c2: "#fca5a5", rgb: "248, 113, 113" },
+  };
+  function applyAccent(key) {
+    const a = ACCENTS[key] || ACCENTS.purple;
+    const r = document.documentElement.style;
+    r.setProperty("--accent", a.c);
+    r.setProperty("--accent-2", a.c2);
+    r.setProperty("--accent-rgb", a.rgb);
+    r.setProperty("--accent-bg", `rgba(${a.rgb}, 0.16)`);
+  }
+
   // ---------------- state & server ----------------
   async function refreshState() {
     S.state = await api.get_state();
@@ -335,6 +356,85 @@
       streaming ? null : metaLine(m.meta || {}, isLast));
   }
 
+  // ---------------- welcome screen ----------------
+  // Quick-start cards on the empty welcome. Each `run` fires on click.
+  const QUICK_STARTS = [
+    { title: "Read a file I drop", desc: "Text, code, or a whole .zip",
+      svg: '<path d="M21 12.5 12 21a5 5 0 0 1-7-7l9-9a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>',
+      run: () => { const i = $("#attach-input"); if (i) i.click(); } },
+    { title: "Scan my test target", desc: "Run Shannon locally",
+      svg: '<path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/>',
+      run: () => { chooseMode("shannon"); focusInput(); } },
+    { title: "Reverse-engineer with REA", desc: "Analyse a binary, script or app",
+      svg: '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3"/>',
+      run: () => { chooseMode("rea"); focusInput(); } },
+    { title: "What changed in my folder", desc: "Review watched-folder activity",
+      svg: '<path d="M3 6h6l2 2h10v10H3z"/>',
+      run: () => prefill("What changed in my watched folders recently?") },
+  ];
+  function focusInput() { const i = $("#input"); if (i) i.focus(); }
+  function prefill(text) {
+    const i = $("#input"); if (!i) return;
+    i.value = text; autosize(); updateRouteHint(); i.focus();
+    i.setSelectionRange(i.value.length, i.value.length);
+  }
+  function welcomePill(dotClass, label) {
+    return el("span", { class: "welcome-pill" },
+      el("span", { class: "wp-dot" + (dotClass ? " " + dotClass : "") }),
+      el("span", { text: label }));
+  }
+  // Live "systems online" readout. Model state is always known; GPU/RAM come from sysmon
+  // (nvidia-smi) and are simply omitted when unavailable — never faked.
+  async function fillWelcomeStatus(sys) {
+    const srv = (S.state && S.state.server) || {};
+    const ready = srv.state === "ready";
+    const mName = srv.model_id ? modelName(srv.model_id) : (ready ? "Model" : "No model loaded");
+    sys.append(welcomePill(ready ? "gold" : "", mName + (ready ? " · ready" : (srv.state ? " · " + srv.state : ""))));
+    try {
+      const h = await api.assistant_health();
+      if (h && h.gpu_temp != null)
+        sys.append(welcomePill("", `GPU ${h.gpu_temp}°C${h.gpu_util != null ? " · " + h.gpu_util + "%" : ""}`));
+      if (h && h.ram_pct != null)
+        sys.append(welcomePill("", `RAM ${h.ram_pct}%`));
+    } catch {}
+  }
+  const REACTOR_SVG = '<svg class="reactor" viewBox="0 0 100 100" fill="none" stroke="var(--accent)">'
+    + '<circle cx="50" cy="50" r="30" stroke-width="2" opacity=".55"/>'
+    + '<circle cx="50" cy="50" r="21" stroke-width="3" opacity=".9"/>'
+    + '<circle cx="50" cy="50" r="9" fill="var(--accent-2)" stroke="none"/>'
+    + '<path d="M50 29 L50 41M68 60 L57 54M32 60 L43 54" stroke-width="4" opacity=".85"/></svg>';
+  function welcomeNode() {
+    const hasModels = !!(S.state && S.state.models.length);
+    const wrap = el("div", { class: "welcome reactor-welcome" });
+    const reactor = el("div", { class: "reactor-wrap" });
+    reactor.innerHTML = REACTOR_SVG;
+    const name = ((S.state && S.state.settings && S.state.settings.assistant
+      && S.state.settings.assistant.address) || "").trim();
+    const hr = new Date().getHours();
+    const part = hr < 5 ? "Hello" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+    const greet = el("h1", { class: "welcome-greet", text: part + (name ? `, ${name}.` : ".") });
+    const sub = el("p", { class: "welcome-sub", text: hasModels
+      ? "Everything runs on this PC. Ask me anything, or drop a file for me to read."
+      : "No models found yet. Open Settings (gear icon) → Models to add a folder." });
+    wrap.append(el("div", { class: "rings" }), reactor, greet, sub);
+    const sys = el("div", { class: "welcome-sys" });
+    wrap.append(sys);
+    fillWelcomeStatus(sys);
+    if (hasModels) {
+      const chips = el("div", { class: "welcome-chips" });
+      for (const q of QUICK_STARTS) {
+        const ci = el("span", { class: "wc-ico" });
+        ci.innerHTML = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor">${q.svg}</svg>`;
+        const card = el("div", { class: "welcome-card" }, ci,
+          el("div", {}, el("div", { class: "wc-t", text: q.title }), el("div", { class: "wc-d", text: q.desc })));
+        card.addEventListener("click", q.run);
+        chips.append(card);
+      }
+      wrap.append(chips);
+    }
+    return wrap;
+  }
+
   // Render a user message: plain text, but any [attached-file] blocks become collapsible sections.
   function userBubble(content) {
     const bubble = el("div", { class: "bubble" });
@@ -364,11 +464,7 @@
     const box = $("#messages");
     box.replaceChildren();
     if (!S.chatId && !S.live) {
-      box.append(el("div", { class: "welcome" },
-        el("h1", { text: "What can I help with?" }),
-        el("p", { text: S.state && S.state.models.length ?
-          "Everything runs on this PC. Pick a model above, or leave it on Auto." :
-          "No models found yet. Open Settings (gear icon) > Models to add a folder." })));
+      box.append(welcomeNode());
       return;
     }
     const lastAsst = [...S.messages].reverse().find(m => m.role === "assistant");
@@ -481,6 +577,8 @@
     async _openForTest(chatId) { await loadChats(); await openChat(chatId); },
     reloadModes() { return renderModeSwitch(); },
     currentChatId() { return S.chatId; },
+    ACCENTS,
+    applyAccent(key) { return applyAccent(key); },
     onEvent(ev) {
       switch (ev.type) {
         case "server":
@@ -854,6 +952,7 @@
   async function init() {
     api = window.pywebview.api;
     await refreshState();
+    applyAccent(((S.state.settings || {}).appearance || {}).accent || "purple");
     await loadChats();
     renderMessages();
 

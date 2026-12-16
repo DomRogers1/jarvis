@@ -171,6 +171,12 @@ checks = {
                                         "buildAttachedText", "userBubble", "unzip", "handleArchive", "decodeTextual")
                                      and has_text("index.html", "multiple", ".zip")
                                      and has_text("app.css", "attached-file", "file-chip"),
+    "50 accent-colour theme + reactor welcome": has_text("app.js", "ACCENTS", "applyAccent", "welcomeNode",
+                                        "fillWelcomeStatus", "QUICK_STARTS")
+                                     and has_text("sections/appearance.js", "accent", "applyAccent")
+                                     and has_text("index.html", "sections/appearance.js")
+                                     and V("localai.settings_store", "DEFAULTS")
+                                     and has_text("app.css", "reactor-welcome", "accent-sw", "welcome-card"),
     "34 JARVIS persona + boot greeting":     V("localai.assistant", "AssistantHub", "persona_prompt", "greeting")
                                              and V("localai.api", "_persona_prompt", "assistant_status")
                                              and has_text("sections/assistant.js", "persona_enabled")

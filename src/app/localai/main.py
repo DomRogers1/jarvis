@@ -183,6 +183,30 @@ def main():
             applinks.start()  # no-op unless app linking + Discord RPC are enabled
         except Exception:
             log.exception("app linking failed to start")
+    def _enable_native_context_menus():
+        """pywebview turns on WebView2's default context menu only in debug mode
+        (edgechromium sets AreDefaultContextMenusEnabled = debug). Without it the
+        spell-check squiggles show but right-click offers no corrections. Re-enable
+        just the context menu — devtools/status bar stay off — so typos are fixable."""
+        try:
+            from webview.platforms import edgechromium as _ec
+        except Exception:
+            return
+        orig = _ec.EdgeChrome.on_webview_ready
+        if getattr(orig, "_jarvis_ctxmenu", False):
+            return
+
+        def patched(self, sender, args):
+            orig(self, sender, args)
+            try:
+                sender.CoreWebView2.Settings.AreDefaultContextMenusEnabled = True
+            except Exception:
+                log.exception("enable context menus failed")
+
+        patched._jarvis_ctxmenu = True
+        _ec.EdgeChrome.on_webview_ready = patched
+
+    _enable_native_context_menus()
     try:
         webview.start(func, args, gui="edgechromium", http_server=True, private_mode=True,
                       debug="--debug" in sys.argv)

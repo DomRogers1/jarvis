@@ -683,7 +683,7 @@
   }
 
   // ---- readable files (drag-drop / paperclip): text, code, and the text inside archives ----
-  const MAX_FILE_BYTES = 400000, MAX_FILES = 10, MAX_TOTAL_BYTES = 1200000, MAX_ARCHIVE_BYTES = 30000000;
+  const MAX_FILE_BYTES = 2000000, MAX_FILES = 40, MAX_TOTAL_BYTES = 8000000, MAX_ARCHIVE_BYTES = 536870912;
 
   const pendingBytes = () => (S.pendingFiles || []).reduce((n, f) => n + f.bytes, 0);
   // Decode bytes as UTF-8 text, or return null if they look binary (a NUL in the first 8 KB).
@@ -702,7 +702,7 @@
   }
   async function handleTextFile(file) {
     S.pendingFiles = S.pendingFiles || [];
-    if (file.size > MAX_FILE_BYTES) { toast(`"${file.name}" is too big to read inline (max ${Math.round(MAX_FILE_BYTES / 1000)} KB)`, true); return; }
+    if (file.size > MAX_FILE_BYTES) { toast(`"${file.name}" is very large (over ${Math.round(MAX_FILE_BYTES / 1e6)} MB) — more text than the model can read in one go`, true); return; }
     let u8;
     try { u8 = new Uint8Array(await file.arrayBuffer()); } catch { toast(`Could not read "${file.name}"`, true); return; }
     const text = decodeTextual(u8);
@@ -794,7 +794,8 @@
       && (head[2] === 3 || head[2] === 5 || head[2] === 7) && (head[3] === 4 || head[3] === 6 || head[3] === 8);
     if (zipMagic) {
       if (typeof DecompressionStream === "undefined") { toast("This build can't open archives — drop the files from inside it instead", true); return; }
-      if (file.size > MAX_ARCHIVE_BYTES) { toast(`"${file.name}" is too large to open (max ${Math.round(MAX_ARCHIVE_BYTES / 1e6)} MB)`, true); return; }
+      if (file.size > MAX_ARCHIVE_BYTES) { toast(`"${file.name}" is ${Math.round(file.size / 1e6)} MB — too big to load into memory at once. Unzip it and drop the files you want.`, true); return; }
+      if (file.size > 8000000) toast(`Opening "${file.name}" (${Math.round(file.size / 1e6)} MB)…`);
       await handleArchive(file, await file.arrayBuffer());
       return;
     }
